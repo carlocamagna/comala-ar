@@ -45,8 +45,10 @@
 <div id="hud" hidden>
   <div id="stato"><i></i><span>Inquadra uno dei marker intorno al plastico</span></div>
   <div id="pannello" hidden>
-    <p id="suggerimento">Trascina per ruotare · pizzica per ingrandire</p>
-    <label id="riga-esploso">Esploso <input id="esploso" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <p id="suggerimento">Usa i cursori, oppure trascina di lato per ruotare</p>
+    <label class="riga">Ruota <input id="ruota" type="range" min="-180" max="180" step="1" value="0"></label>
+    <label class="riga">Dimensione <input id="zoom" type="range" min="0.5" max="2.5" step="0.01" value="1"></label>
+    <label class="riga" id="riga-esploso">Esploso <input id="esploso" type="range" min="0" max="1" step="0.01" value="0"></label>
     <button id="giu" class="secondario">Rimetti sul plastico</button>
   </div>
   <div id="opzioni"></div>

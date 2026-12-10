@@ -209,13 +209,30 @@ async function caricaNuvole() {
     const aerea = new THREE.Points(ga, scansione(new THREE.PointsMaterial({ size: 1, vertexColors: true })));
     aerea.name = 'aerea'; aerea.userData.dim = 1.0;
     const gf = await leggi(S.nuvole.facciata.file, S.nuvole.facciata.n);
+    {   // via i punti del marciapiede sotto lo spiccato del muro (base del plastico = 2 mm)
+      const P = gf.attributes.position.array, C = gf.attributes.color.array, tieni = [];
+      for (let i = 0; i < P.length / 3; i++) if (P[3 * i + 1] > S.base + .4) tieni.push(i);
+      const P2 = new Float32Array(tieni.length * 3), C2 = new Uint8Array(tieni.length * 3);
+      tieni.forEach((j, i) => { for (let a = 0; a < 3; a++) { P2[3 * i + a] = P[3 * j + a]; C2[3 * i + a] = C[3 * j + a]; } });
+      gf.setAttribute('position', new THREE.BufferAttribute(P2, 3)); gf.setAttribute('color', new THREE.BufferAttribute(C2, 3, true));
+      gf.computeBoundingBox();
+    }
     const fac = new THREE.Points(gf, scansione(new THREE.PointsMaterial({ size: .35, vertexColors: true })));
     fac.userData.dim = .35;
-    const bb = gf.boundingBox, cx = (bb.min.x + bb.max.x) / 2, cy = -(bb.min.z + bb.max.z) / 2;
-    nuvF = sollevabile('facciata', fac, [cx, cy], { forma: fascioScatola(bb.min.x, bb.max.x, bb.min.z, bb.max.z), alza: 50, scala: 3.5 });
-    // bersaglio invisibile per il tocco sulla facciata
-    const bersaglio = new THREE.Mesh(new THREE.BoxGeometry(bb.max.x - bb.min.x + 6, bb.max.y + 4, bb.max.z - bb.min.z + 6), new THREE.MeshBasicMaterial({ visible: false }));
-    bersaglio.position.set(cx, (bb.max.y + 4) / 2, -cy); bersaglio.userData.tocca = nuvF;
+    // la nuvola della facciata non resta sul plastico: si vede solo quando si solleva la caserma,
+    // con la nuvola alle sue coordinate vere, cioè appoggiata sulla facciata dell'area 2
+    const casG = cas.contenuto.clone(true);
+    const matNeutro = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: .9, flatShading: true,
+      polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 });
+    casG.traverse(o => { if (o.isLineSegments) o.visible = false; else if (o.isMesh) o.material = matNeutro; });
+    casG.position.set(0, 0, 0); casG.children.forEach(s => s.position.y = 0);
+    const gruppo = new THREE.Group(); gruppo.add(casG, fac);
+    nuvF = sollevabile('facciata', gruppo, S.caserma.centro, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.4 });
+    nuvF.punti = fac; gruppo.visible = false;
+    // bersaglio invisibile per il tocco: tutta l'impronta della caserma
+    const [x0, y0, x1, y1] = S.caserma.bounds;
+    const bersaglio = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, 16, y1 - y0), new THREE.MeshBasicMaterial({ visible: false }));
+    bersaglio.position.set((x0 + x1) / 2, 8, -(y0 + y1) / 2); bersaglio.userData.tocca = nuvF;
     parti.geomatica.add(aerea, nuvF.radice, bersaglio);
     dimPunti(); suggerisci();
     if (st.materia === 'geomatica') entrata.t = 0;          // la scansione parte quando la nuvola c'e'
@@ -264,9 +281,10 @@ function impostaMateria(m) {
   if (m === 'modellazione') {
     chip('Alberi', 'alberi', v => parti.modellazione.getObjectByName('alberi').visible = v);
     chip('Traffico', 'traffico', v => parti.modellazione.getObjectByName('traffico').visible = v);
+    chipAzione();
   }
   if (m === 'geomatica') {
-    caricaNuvole().then(() => st.materia === 'geomatica' && chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v));
+    caricaNuvole().then(() => { if (st.materia !== 'geomatica') return; chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v); chipAzione(); });
   }
   if (st.modo === 'ar') chipPlastico();
   suggerisci();
@@ -284,14 +302,29 @@ function chipPlastico() {
 }
 function suggerisci() {
   if (!st.modo) return;
-  const t = { modellazione: 'Tocca la caserma per sollevarla', geomatica: 'Tocca la caserma per sollevare la nuvola della facciata', informatica: '' }[st.materia];
+  const t = { modellazione: 'Tocca la caserma per sollevarla', geomatica: 'Tocca la caserma: si solleva con la nuvola della facciata dell’area 2', informatica: '' }[st.materia];
   if (agganciato || st.modo === 'anteprima') $('#stato span').textContent = t || 'Informatica: in arrivo';
 }
 
 // ------------------------------------------------------------------ sollevamento, rotazione, esploso
 function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.fascio.visible = true;
-  if (o === cas) bordiVisibili(true); $('#pannello').hidden = false; $('#riga-esploso').hidden = o !== cas; }
-function abbassa(o) { o.su = false; $('#pannello').hidden = true; $('#esploso').value = 0; }
+  $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1;
+  if (o === cas) bordiVisibili(true); $('#pannello').hidden = false; $('#riga-esploso').hidden = o !== cas; aggiornaAzione(); }
+function abbassa(o) { o.su = false; $('#pannello').hidden = true; $('#esploso').value = 0; aggiornaAzione(); }
+$('#ruota').oninput = e => { const o = attivo(); if (o) o.rot = +e.target.value * Math.PI / 180; };
+$('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value; };
+// pulsante «Solleva …» tra le opzioni, così non serve centrare il tocco sull'oggetto
+function aggiornaAzione() {
+  const b = $('#opzioni [data-k=azione]'); if (!b) return;
+  const o = st.materia === 'modellazione' ? cas : nuvF;
+  b.textContent = (o?.su ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'la caserma con la nuvola della facciata');
+}
+function chipAzione() {
+  const op = $('#opzioni'); if (op.querySelector('[data-k=azione]')) return;
+  const b = document.createElement('button'); b.dataset.k = 'azione'; b.className = 'azione';
+  b.onclick = () => { const o = st.materia === 'modellazione' ? cas : nuvF; if (!o) return; o.su ? abbassa(o) : solleva(o); };
+  op.append(b); aggiornaAzione();
+}
 $('#giu').onclick = () => sollevabili.forEach(o => o.su && abbassa(o));
 function animaSollevabili(dt) {
   const esp = +$('#esploso').value;
@@ -310,14 +343,14 @@ function animaSollevabili(dt) {
       strati.forEach((s, i) => s && (s.position.y = (o.su ? esp : 0) * i * 10 * e));
       if (o.k === 0 && !o.su) bordiVisibili(false);
     }
-    if (o === nuvF) o.contenuto.material.size = o.contenuto.userData.dim * (1 + e * 1.5) * (st.modo === 'ar' ? 1 / S.marker[0].lato : 1);
+    if (o === nuvF) { o.contenuto.visible = o.k > 0; o.punti.material.size = o.punti.userData.dim * (1 + e * .4) * (st.modo === 'ar' ? 1 / S.marker[0].lato : 1); }
     if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; }
   }
 }
 
 // ------------------------------------------------------------------ tocchi
 const ray = new THREE.Raycaster(); ray.params.Points.threshold = .5;
-const dita = new Map(); let partenza = null, trascina = null, pizzico = null;
+const dita = new Map(); let partenza = null, pizzico = null;
 function suTocco(x, y) {
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), camera);
@@ -335,15 +368,18 @@ function eventi(el) {
   el.addEventListener('pointerdown', e => {
     dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (dita.size === 1) partenza = { x: e.clientX, y: e.clientY, t: performance.now() };
-    if (dita.size === 2 && attivo()) { const [a, b] = [...dita.values()]; pizzico = { d: Math.hypot(a.x - b.x, a.y - b.y), z: attivo().zoom }; }
     if (attivo() && controls) controls.enabled = false;
   });
   el.addEventListener('pointermove', e => {
     if (!dita.has(e.pointerId)) return;
     const prec = dita.get(e.pointerId); dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const o = attivo(); if (!o) return;
-    if (dita.size === 1) o.rot += (e.clientX - prec.x) * .012;
-    else if (pizzico) { const [a, b] = [...dita.values()]; o.zoom = THREE.MathUtils.clamp(pizzico.z * Math.hypot(a.x - b.x, a.y - b.y) / pizzico.d, .5, 3); }
+    if (dita.size !== 1) return;                       // niente pizzico: la dimensione si cambia col cursore
+    const dx = e.clientX - prec.x, dy = e.clientY - prec.y;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      o.rot = THREE.MathUtils.clamp(o.rot + dx * .01, -Math.PI, Math.PI);
+      $('#ruota').value = Math.round(o.rot * 180 / Math.PI);
+    }
   });
   const fine = e => {
     dita.delete(e.pointerId);
@@ -352,7 +388,7 @@ function eventi(el) {
     if (dita.size === 0 && controls) controls.enabled = true;
   };
   el.addEventListener('pointerup', fine); el.addEventListener('pointercancel', fine);
-  el.addEventListener('wheel', e => { const o = attivo(); if (o) { o.zoom = THREE.MathUtils.clamp(o.zoom * (e.deltaY < 0 ? 1.08 : .92), .5, 3); e.preventDefault(); } }, { passive: false });
+  el.addEventListener('wheel', e => { const o = attivo(); if (o) { o.zoom = THREE.MathUtils.clamp(o.zoom * (e.deltaY < 0 ? 1.08 : .92), .5, 2.5); $('#zoom').value = o.zoom; e.preventDefault(); } }, { passive: false });
 }
 
 function passo() {
@@ -361,6 +397,23 @@ function passo() {
 }
 
 // ------------------------------------------------------------------ realtà aumentata (MindAR, marker intorno al plastico)
+// Il plastico è fermo sul tavolo: la sua posizione si stima in un riferimento fisso (dato dal giroscopio del telefono)
+// e si filtra. Così quando il telefono ruota il modello resta fermo subito, il tremolio dei marker si smorza e, se i
+// marker escono dall'inquadratura, il modello resta al suo posto per qualche secondo.
+const giro = { q: null, no: false, eG: 0, eC: 0, qG: null, qC: null };
+const qX = new THREE.Quaternion(-Math.sqrt(.5), 0, 0, Math.sqrt(.5)), eulG = new THREE.Euler(), assZ = new THREE.Vector3(0, 0, 1);
+function orientamento(e) {
+  if (e.alpha == null) return;
+  const r = THREE.MathUtils.DEG2RAD, ang = (screen.orientation?.angle ?? window.orientation ?? 0) * r;
+  eulG.set(e.beta * r, e.alpha * r, -e.gamma * r, 'YXZ');
+  giro.q = new THREE.Quaternion().setFromEuler(eulG).multiply(qX).multiply(new THREE.Quaternion().setFromAxisAngle(assZ, -ang));
+}
+function permessoMovimento() {          // va chiamata dentro il tocco su «Avvia»: Safari chiede «Consenti»
+  const DOE = window.DeviceOrientationEvent;
+  if (DOE && typeof DOE.requestPermission === 'function')
+    return DOE.requestPermission().then(r => { if (r === 'granted') addEventListener('deviceorientation', orientamento); }).catch(() => {});
+  addEventListener('deviceorientation', orientamento); return Promise.resolve();
+}
 let agganciato = false;
 async function avviaAR() {
   st.modo = 'ar';
@@ -368,8 +421,8 @@ async function avviaAR() {
   chipPlastico();
   $('#intro').hidden = true; $('#hud').hidden = false;
   const { MindARThree } = await import('mindar-image-three');
-  const mind = new MindARThree({ container: $('#ar'), imageTargetSrc: 'marker/targets.mind', maxTrack: 1,
-    uiLoading: 'no', uiScanning: 'no', uiError: 'no', filterMinCF: .0001, filterBeta: .001, missTolerance: 8, warmupTolerance: 3 });
+  const mind = new MindARThree({ container: $('#ar'), imageTargetSrc: 'marker/targets.mind', maxTrack: 2,
+    uiLoading: 'no', uiScanning: 'no', uiError: 'no', filterMinCF: .001, filterBeta: 1, missTolerance: 10, warmupTolerance: 4 });
   ({ renderer, scene, camera } = mind);
   scene.add(mondo); mondo.matrixAutoUpdate = false; mondo.visible = false;
   // da coordinate del plastico (mm) a coordinate del marker (larghezza del marker = 1, immagine nel piano XY)
@@ -379,15 +432,49 @@ async function avviaAR() {
   dimPunti();
   await mind.start();
   eventi(renderer.domElement); eventi(document.querySelector('#ar'));
-  let perso = 0;
+
+  const Rwc = new THREE.Matrix4(), Rcw = new THREE.Matrix4(), M = new THREE.Matrix4(), stima = new THREE.Matrix4();
+  const P = new THREE.Vector3(), Q = new THREE.Quaternion(), K = new THREE.Vector3();          // stima filtrata
+  const p = new THREE.Vector3(), q = new THREE.Quaternion(), k = new THREE.Vector3();
+  const pm = new THREE.Vector3(), qm = new THREE.Quaternion(), km = new THREE.Vector3();
+  let haStima = false, perso = 0, tPerso = 0; const a1 = new THREE.Quaternion();
   renderer.setAnimationLoop(() => {
-    const i = anc.findIndex(a => a.group.visible);
-    if (i >= 0) {
-      mondo.matrix.multiplyMatrices(anc[i].group.matrix, off[i]); mondo.matrixWorldNeedsUpdate = true;
-      mondo.visible = true; perso = 0;
+    const conGiro = !!giro.q && !giro.no;
+    if (conGiro) { Rwc.makeRotationFromQuaternion(giro.q); Rcw.copy(Rwc).invert(); } else { Rwc.identity(); Rcw.identity(); }
+    // misura: media dei marker visibili, nel riferimento fisso
+    let n = 0;
+    anc.forEach((a, i) => {
+      if (!a.group.visible) return;
+      M.multiplyMatrices(Rwc, a.group.matrix).multiply(off[i]).decompose(p, q, k);
+      if (n === 0) { pm.copy(p); qm.copy(q); km.copy(k); }
+      else { pm.lerp(p, 1 / (n + 1)); qm.slerp(q, 1 / (n + 1)); km.lerp(k, 1 / (n + 1)); }
+      n++;
+    });
+    if (n && giro.q && !giro.no) {     // autocontrollo: col giroscopio giusto la misura nel riferimento fisso cambia meno
+      const i = anc.findIndex(a => a.group.visible); a1.setFromRotationMatrix(anc[i].group.matrix);
+      if (giro.qG) { giro.eG += qm.angleTo(giro.qG); giro.eC += a1.angleTo(giro.qC); }
+      giro.qG = (giro.qG || new THREE.Quaternion()).copy(qm); giro.qC = (giro.qC || new THREE.Quaternion()).copy(a1);
+      if (giro.eC > .8) { if (giro.eG > .6 * giro.eC) { giro.no = true; haStima = false; console.warn('giroscopio escluso'); } giro.eG = giro.eC = 0; }
+    } else if (giro.qG) giro.qG = null;
+    if (n) {
+      const mm = pm.distanceTo(P) / Math.max(K.x, 1e-6), ang = Q.angleTo(qm);   // scarto in mm del plastico e in radianti
+      if (!haStima || mm > 120 || ang > .5) { P.copy(pm); Q.copy(qm); K.copy(km); haStima = true; }
+      else {
+        // fermo: correzione lenta (niente tremolio); se lo scarto cresce, si recupera più in fretta
+        const a = conGiro ? THREE.MathUtils.clamp(.025 + mm / 400 + ang * .4, .025, .5) : THREE.MathUtils.clamp(.12 + mm / 150 + ang * .8, .12, .6);
+        P.lerp(pm, a); Q.slerp(qm, a); K.lerp(km, a);
+      }
+      perso = 0; tPerso = performance.now();
       if (!agganciato) { agganciato = true; $('#stato').classList.add('ok'); suggerisci(); entrata.t = 0; }
-    } else if (agganciato && (perso += 1) > 45) {
-      agganciato = false; mondo.visible = false; $('#stato').classList.remove('ok');
+    } else perso++;
+    // senza marker: con il giroscopio il modello resta fermo per 8 s, senza giroscopio per circa 1 s
+    const tieni = conGiro ? performance.now() - tPerso < 8000 : perso < 45;
+    if (haStima && tieni) {
+      stima.compose(P, Q, K); mondo.matrix.multiplyMatrices(Rcw, stima); mondo.matrixWorldNeedsUpdate = true; mondo.visible = true;
+      if (n === 0 && agganciato) $('#stato span').textContent = 'Inquadra di nuovo un marker per riallineare';
+      else if (n && $('#stato span').textContent.startsWith('Inquadra')) suggerisci();
+    } else if (agganciato || (haStima && !tieni)) {
+      agganciato = false; haStima = false; mondo.visible = false; $('#stato').classList.remove('ok');
       $('#stato span').textContent = 'Inquadra uno dei marker intorno al plastico';
     }
     passo(); renderer.render(scene, camera);
@@ -420,7 +507,7 @@ document.querySelectorAll('.card').forEach(b => b.onclick = () => { st.materia =
   document.querySelectorAll('.card').forEach(c => c.classList.toggle('attiva', c === b)); });
 document.querySelectorAll('#materie button').forEach(b => b.onclick = () => impostaMateria(b.dataset.materia));
 const pronto = carica().catch(e => { $('#carica').textContent = 'Errore nel caricamento: ' + e.message; throw e; });
-$('#avvia').onclick = async () => { await pronto; impostaMateria(st.materia);
+$('#avvia').onclick = async () => { permessoMovimento(); await pronto; impostaMateria(st.materia);
   avviaAR().catch(e => { $('#stato span').textContent = 'Fotocamera non disponibile: ' + e.message; }); };
 $('#anteprima').onclick = async () => { await pronto; impostaMateria(st.materia); avviaAnteprima(); };
 // link diretto per materia (un QR per ogni docente): …/#geomatica, #modellazione, #informatica
@@ -430,4 +517,5 @@ if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
   document.querySelectorAll('#intro [data-materia]').forEach(b => b.classList.toggle('attiva', b.dataset.materia === st.materia));
 }
 if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
-window.__ar = { st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
+['gesturestart', 'gesturechange', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
+window.__ar = { get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
