@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<title>COMALA in realtà aumentata</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<link rel="stylesheet" href="stile.css">
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "mindar-image-three": "https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+} }
+</script>
+</head>
+<body>
+<div id="ar"></div>
+
+<section id="intro">
+  <div class="intro-testa">
+    <p class="occhiello">Ex Caserma La Marmora · Torino · scala 1:1000</p>
+    <h1>COMALA<br><span>in realtà aumentata</span></h1>
+    <p class="sotto">Inquadra il plastico stampato in 3D: sopra compaiono i dati dei corsi. Scegli da dove partire, poi cambi quando vuoi.</p>
+  </div>
+  <div class="materie-scelta">
+    <button class="card" data-materia="geomatica" style="--c:#0f766e">
+      <b>Geomatica</b><small>Nuvola di punti aerea e della facciata, dal rilievo fotogrammetrico</small>
+    </button>
+    <button class="card attiva" data-materia="modellazione" style="--c:#be185d">
+      <b>Modellazione</b><small>Caserma dal modello BIM, alberi e traffico sul plastico. Tocca la caserma per sollevarla ed esploderla</small>
+    </button>
+    <button class="card" data-materia="informatica" style="--c:#7c3aed">
+      <b>Informatica</b><small>L'app del Lab 3. In arrivo</small>
+    </button>
+  </div>
+  <button id="avvia" class="primario">Avvia la realtà aumentata</button>
+  <p class="nota">Safari chiederà di usare la fotocamera: tocca <b>Consenti</b>.</p>
+  <button id="anteprima" class="secondario">Prova senza plastico (anteprima 3D)</button>
+  <p id="carica" class="nota"></p>
+</section>
+
+<div id="hud" hidden>
+  <div id="stato"><i></i><span>Inquadra uno dei marker intorno al plastico</span></div>
+  <div id="pannello" hidden>
+    <p id="suggerimento">Trascina per ruotare · pizzica per ingrandire</p>
+    <label id="riga-esploso">Esploso <input id="esploso" type="range" min="0" max="1" step="0.01" value="0"></label>
+    <button id="giu" class="secondario">Rimetti sul plastico</button>
+  </div>
+  <div id="opzioni"></div>
+  <div id="info" hidden></div>
+  <nav id="materie">
+    <button data-materia="geomatica" style="--c:#0f766e">Geomatica</button>
+    <button data-materia="modellazione" style="--c:#be185d">Modellazione</button>
+    <button data-materia="informatica" style="--c:#7c3aed">Informatica</button>
+  </nav>
+</div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
