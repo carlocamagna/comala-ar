@@ -6,7 +6,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = s => document.querySelector(s);
-const st = { materia: 'modellazione', modo: null, alberi: true, traffico: true, aerea: true };
+const st = { materia: 'modellazione', modo: null, alberi: true, traffico: true, aerea: true, virtuale: false };
 let S, B, Q;                                   // scena.json, quota base, quota strade
 const mondo = new THREE.Group();
 const parti = {};                               // gruppi per materia
@@ -268,7 +268,19 @@ function impostaMateria(m) {
   if (m === 'geomatica') {
     caricaNuvole().then(() => st.materia === 'geomatica' && chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v));
   }
+  if (st.modo === 'ar') chipPlastico();
   suggerisci();
+}
+// prova senza stampa: in AR il plastico si può mostrare bianco invece che come maschera invisibile
+function plasticoVirtuale(v) {
+  plastico.traverse(o => { if (o.isMesh) { o.material = v ? matBianco : occlusore; o.renderOrder = v ? 0 : -1; } });
+}
+function chipPlastico() {
+  const op = $('#opzioni'); if (op.querySelector('[data-k=virtuale]')) return;
+  const b = document.createElement('button'); b.textContent = 'Plastico virtuale'; b.dataset.k = 'virtuale';
+  b.classList.toggle('on', st.virtuale);
+  b.onclick = () => { st.virtuale = !st.virtuale; b.classList.toggle('on', st.virtuale); plasticoVirtuale(st.virtuale); };
+  op.prepend(b);
 }
 function suggerisci() {
   if (!st.modo) return;
@@ -352,6 +364,8 @@ function passo() {
 let agganciato = false;
 async function avviaAR() {
   st.modo = 'ar';
+  if (location.hash.includes('prova')) { st.virtuale = true; plasticoVirtuale(true); }
+  chipPlastico();
   $('#intro').hidden = true; $('#hud').hidden = false;
   const { MindARThree } = await import('mindar-image-three');
   const mind = new MindARThree({ container: $('#ar'), imageTargetSrc: 'marker/targets.mind', maxTrack: 1,
