@@ -1215,6 +1215,14 @@ function riduciMenu(r) {
 }
 $('#riduci').onclick = () => riduciMenu(!$('#opzioni').classList.contains('ridotto'));
 try { if (localStorage.getItem('comala-menu-ridotto')) riduciMenu(true); } catch (e) {}
+// anche la barra Esploso si riduce a una pastiglia (richiesta dell'utente, 14/12)
+function riduciEsploso(r) {
+  $('#pannello').classList.toggle('ridotto', r); $('#riduci-esploso').textContent = r ? 'Esploso ▸' : 'Esploso ◂';
+  $('#riduci-esploso').setAttribute('aria-label', r ? 'Apri la barra Esploso' : 'Riduci la barra Esploso');
+  try { localStorage.setItem('comala-esploso-ridotto', r ? '1' : ''); } catch (e) {}
+}
+$('#riduci-esploso').onclick = () => riduciEsploso(!$('#pannello').classList.contains('ridotto'));
+try { if (localStorage.getItem('comala-esploso-ridotto')) riduciEsploso(true); } catch (e) {}
 const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ingresso della camera, come avvicinarsi al tavolo
 function avviaAnteprima() {
   st.modo = 'anteprima';

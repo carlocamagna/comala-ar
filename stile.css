@@ -67,6 +67,11 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
 #suggerimento { margin: 0; font-size: 12.5px; color: var(--ciano); text-align: center; }
 #pannello .riga { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; font-size: 14px; }
 #pannello .riga input { accent-color: var(--ciano); width: 100%; height: 28px; }
+/* barra Esploso riducibile: chiusa resta solo la pastiglia «Esploso ▸» */
+#riduci-esploso { border: 0; background: transparent; color: var(--testo); font: inherit; font-weight: 600; padding: 6px 2px; white-space: nowrap; }
+#pannello.ridotto { width: auto; }
+#pannello.ridotto .riga { grid-template-columns: auto; }
+#pannello.ridotto #esploso { display: none; }
 #info {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(88vw, 360px);
   background: var(--vetro); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
@@ -97,6 +102,7 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
   #gesti { font-size: 16px; width: min(70vw, 560px); }
   #pannello .riga { font-size: 16px; grid-template-columns: auto 1fr; }
   #pannello .riga input { height: 40px; }
+  #pannello.ridotto { bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); }   /* chiusa: in basso a sinistra, accanto alle materie */
   #pannello .secondario { padding: 14px; font-size: 16px; }
 }
 
