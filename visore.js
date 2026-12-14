@@ -84,9 +84,15 @@ function preparaScena() {
 
 // sole di Torino: data (21 dicembre, 21 marzo, 21 giugno) e ora solare -> direzione nel modello (nord da scena.json)
 function direzioneSole() {
-  const giorni = [355, 80, 172][st.stagione], lat = (A.S.latitudine || 45.07) * Math.PI / 180;
+  const I = A.st.materia === 'informatica' && A.INF?.stato.pronta ? A.INF : null;
+  let giorni = [355, 80, 172][st.stagione], ora = st.ora;
+  if (I) {                                   // ottobre 2026: ora legale fino al 25 (UTC+2), poi UTC+1; Torino 7,68° E
+    const d = I.data(); giorni = 273 + d.getDate();
+    ora = d.getHours() + d.getMinutes() / 60 - (d.getDate() < 25 ? 2 : 1) + 7.68 / 15;
+  }
+  const lat = (A.S.latitudine || 45.07) * Math.PI / 180;
   const decl = 23.44 * Math.PI / 180 * Math.sin(2 * Math.PI * (284 + giorni) / 365);
-  const H = (st.ora - 12) * 15 * Math.PI / 180;
+  const H = (ora - 12) * 15 * Math.PI / 180;
   const sinh = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(H);
   const h = Math.asin(sinh);
   let az = Math.acos(THREEclamp((Math.sin(decl) - Math.sin(h) * Math.sin(lat)) / (Math.cos(h) * Math.cos(lat)), -1, 1));
@@ -102,7 +108,7 @@ function aggiornaSole() {
   sole.target.position.copy(c);
   const dist = st.modo === 'vera' ? 300 : 900;
   sole.position.copy(c).addScaledVector(d.v, dist);
-  sole.intensity = 1.2 + 1.6 * Math.max(0, Math.sin(d.alto));
+  sole.intensity = d.alto < 0 ? .35 : 1.2 + 1.6 * Math.sin(d.alto);   // di notte (Informatica) resta una luce tenue
   const sc = st.modo === 'vera' ? 1 : .001, r = st.modo === 'vera' ? 110 : 460;   // riquadro delle ombre in mm del modello
   Object.assign(sole.shadow.camera, { left: -r * sc, right: r * sc, top: r * sc, bottom: -r * sc, near: 10 * sc, far: 2 * dist * sc });
   sole.shadow.camera.updateProjectionMatrix();
@@ -202,6 +208,7 @@ function bersagli() {
   const cas = A.cas, nuv = A.nuvF;
   if (st.modo === 'plastico' && A.st.materia === 'modellazione' && cas) b.push(cas.pivot);
   if (st.modo === 'plastico' && A.st.materia === 'geomatica' && nuv) A.parti.geomatica.children.forEach(o => o.userData.tocca && b.push(o));
+  if (st.modo === 'plastico' && A.st.materia === 'informatica' && A.INF) A.INF.toccabili().forEach(o => b.push(o.pivot));
   if (st.kpi && kpiMesh?.visible && !cas?.su) b.push(kpiMesh);
   if (st.modo === 'vera') b.push(A.plastico, A.mondo.getObjectByName('strade'));
   return b;
@@ -229,6 +236,8 @@ function seleziona(g, giu) {
   if (st.fase === 'allinea' && g.src && !g.src.hand && g.src.handedness === 'right') { registraAngolo(new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld)); return; }
   const { h } = puntaRaggio(g); if (!h) return;
   const ob = h.object;
+  if (ob === menu.mesh && (1 - h.uv.y) * menu.ph < 58 && !pulsanteA(menu, h.uv)) {   // barra in alto: si trascina il menu
+    st.menuFisso = true; g.presa = { tipo: 'sposta', d: h.distance }; disegnaMenu(); return; }
   if (ob === menu.mesh || ob === guida.mesh || ob === scheda.mesh) { premiPannello(ob, h.uv, g); return; }
   if (ob === kpiMesh) { mostraScheda(h); return; }
   const cas = A.cas;
@@ -241,6 +250,10 @@ function seleziona(g, giu) {
     if (!A.nuvF.su) { A.solleva(A.nuvF); vibra(); disegnaMenu(); return; }
     g.presa = { tipo: 'oggetto', o: A.nuvF, yaw0: yawRaggio(g), rot0: A.nuvF.rot };
     return;
+  }
+  if (A.st.materia === 'informatica' && A.INF) {
+    const o = A.INF.toccabili().find(o => risale(ob, o.pivot));
+    if (o) { if (!o.su) { A.solleva(o); vibra(); disegnaMenu(); return; } g.presa = { tipo: 'oggetto', o, yaw0: yawRaggio(g), rot0: o.rot }; return; }
   }
   if (st.modo === 'vera') teletrasporto(h.point);
 }
@@ -257,6 +270,12 @@ function passoIngressi() {
     const g = prese[0], p = g.presa; p.d0 = null;
     let dy = yawRaggio(g) - p.yaw0; if (dy > Math.PI) dy -= 2 * Math.PI; if (dy < -Math.PI) dy += 2 * Math.PI;
     p.o.rot = p.rot0 + dy * 3;
+  }
+  for (const g of ingressi) if (g.presa?.tipo === 'sposta') {          // menu trascinato col raggio: resta dove lo lasci
+    g.ctrl.updateMatrixWorld();
+    const o = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld), d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld);
+    const testa = new T.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+    menu.mesh.position.copy(o).addScaledVector(d, g.presa.d).add(new T.Vector3(0, .02, 0)); menu.mesh.lookAt(testa);
   }
   for (const g of ingressi) {
     const attivo = !!g.src && (st.fase !== 'fuori');
@@ -302,12 +321,18 @@ function creaPannello(pw, ph, larghezza) {
 function fondo(P, raggio = 26, h = P.ph) {
   const x = P.ctx; x.setTransform(2, 0, 0, 2, 0, 0);
   if (h === P.ph) { x.clearRect(0, 0, P.pw, P.ph); P.zone = []; }
-  x.fillStyle = 'rgba(12,16,22,.86)'; rett(x, 0, 0, P.pw, h, raggio); x.fill();
-  x.strokeStyle = 'rgba(255,255,255,.14)'; x.lineWidth = 1.5; rett(x, .75, .75, P.pw - 1.5, h - 1.5, raggio); x.stroke();
+  raggio = Math.max(raggio, 34);                 // vetro «liquid glass»: velato, riflesso in alto, bordo chiaro
+  x.save(); rett(x, 0, 0, P.pw, h, raggio); x.clip();
+  x.fillStyle = 'rgba(18,22,30,.74)'; x.fillRect(0, 0, P.pw, h);
+  const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(255,255,255,.2)'); g.addColorStop(.4, 'rgba(255,255,255,.05)'); g.addColorStop(1, 'rgba(255,255,255,.1)');
+  x.fillStyle = g; x.fillRect(0, 0, P.pw, h);
+  const s = x.createLinearGradient(0, 0, 0, 22); s.addColorStop(0, 'rgba(255,255,255,.45)'); s.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = s; x.fillRect(0, 0, P.pw, 22); x.restore();
+  x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 1.5; rett(x, .75, .75, P.pw - 1.5, h - 1.5, raggio); x.stroke();
   P.hUsata = h;
 }
 function fondoDietro(P, h, raggio = 30) {         // il fondo si disegna alla fine, alto quanto il contenuto
-  const x = P.ctx; x.save(); x.globalCompositeOperation = 'destination-over'; fondo(P, raggio, Math.min(P.ph, h)); x.restore();
+  const x = P.ctx; x.save(); x.globalCompositeOperation = 'destination-over'; fondo(P, raggio, Math.min(P.ph - 1, h)); x.restore();
 }
 function rett(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
 function testo(P, t, a, b, px, colore = '#e8edf2', peso = 500, allinea = 'left') { const x = P.ctx; x.font = `${peso} ${px}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = colore; x.textAlign = allinea; x.textBaseline = 'middle'; x.fillText(t, a, b); }
@@ -319,9 +344,11 @@ function testoA(P, t, a, b, larg, px, colore = '#c9d3dc') {     // testo a capo
 }
 function bottone(P, id, t, a, b, w, h, { on = false, colore = null, piccolo = false } = {}) {
   const x = P.ctx, hov = P.hover === id;
-  x.fillStyle = on ? (colore || '#5ee7ff') : hov ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.07)';
-  rett(x, a, b, w, h, h / 2.6); x.fill();
-  if (hov && !on) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, b + 1, w - 2, h - 2, h / 2.6); x.stroke(); }
+  x.fillStyle = on ? (colore || '#5ee7ff') : hov ? 'rgba(255,255,255,.18)' : 'rgba(255,255,255,.08)';
+  rett(x, a, b, w, h, h / 2); x.fill();
+  const lu = x.createLinearGradient(0, b, 0, b + h * .55); lu.addColorStop(0, on ? 'rgba(255,255,255,.45)' : 'rgba(255,255,255,.2)'); lu.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = lu; rett(x, a + 1.5, b + 1.5, w - 3, h * .55, h / 2.2); x.fill();
+  if (hov && !on) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, b + 1, w - 2, h - 2, h / 2); x.stroke(); }
   testo(P, t, a + w / 2, b + h / 2 + 1, piccolo ? 17 : 20, on ? '#071016' : '#e8edf2', 600, 'center');
   P.zone.push({ id, a, b, w, h });
 }
@@ -342,15 +369,123 @@ function pulsanteA(P, uv) {
 }
 function zonaA(P, uv) { const px = uv.x * P.pw, py = (1 - uv.y) * P.ph; return P.zone.find(z => px >= z.a && px <= z.a + z.w && py >= z.b && py <= z.b + z.h); }
 
+// ------------------------------------------------------------------ icone tonde (tracciati SVG 24×24 disegnati su canvas)
+const ICO = {
+  play: ['M9 6.2v11.6c0 .8.9 1.3 1.6.8l8.6-5.8c.6-.4.6-1.2 0-1.6L10.6 5.4C9.9 4.9 9 5.4 9 6.2z', 1],
+  pausa: ['M8 5.5h2.6v13H8zM13.4 5.5H16v13h-2.6z', 1],
+  persone: ['M12 7.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M3.5 19.5v-.8a5.5 5.5 0 0 1 11 0v.8M19.4 8.5a2.3 2.3 0 1 1-4.6 0a2.3 2.3 0 1 1 4.6 0M16.8 13.6a4.3 4.3 0 0 1 4 4.3v1.6', 0],
+  fulmine: ['M13.2 2.8L5.6 13.4h5.6l-1 7.8 7.6-10.6h-5.6z', 1],
+  targa: ['M6 4h12a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM10 16l2 3.5 2-3.5M7.5 8.5h6M7.5 11.5h9', 0],
+  edificio: ['M8 3.5h8a2.5 2.5 0 0 1 2.5 2.5v14.5h-13V6A2.5 2.5 0 0 1 8 3.5zM9.5 8h.01M14.5 8h.01M9.5 12h.01M14.5 12h.01M10.5 20.5V17h3v3.5', 0],
+  spillo: ['M12 16.5v5M8.5 3.5h7l-1 6 3 3.5h-11l3-3.5z', 0],
+  regola: ['M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4', 0],
+};
+const _p2 = {};
+function icona(P, nome, cx, cy, r, { fondo = 'rgba(255,255,255,.14)', glifo = '#fff', alone = null } = {}) {
+  const x = P.ctx;
+  if (alone) { x.save(); x.shadowColor = alone; x.shadowBlur = r * .9; }
+  const g = x.createRadialGradient(cx, cy - r * .6, r * .1, cx, cy, r);
+  g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(.35, fondo); g.addColorStop(1, fondo);
+  x.beginPath(); x.arc(cx, cy, r, 0, 7); x.fillStyle = fondo; x.fill(); x.fillStyle = g; x.globalAlpha = .55; x.fill(); x.globalAlpha = 1;
+  if (alone) x.restore();
+  x.lineWidth = 1.2; x.strokeStyle = 'rgba(255,255,255,.45)'; x.beginPath(); x.arc(cx, cy, r - .6, Math.PI * 1.1, Math.PI * 1.9); x.stroke();
+  const [d, pieno] = ICO[nome], k = r * 1.05 / 24;
+  const p2 = _p2[nome] ||= new Path2D(d);
+  x.save(); x.translate(cx - 12 * k, cy - 12 * k); x.scale(k, k);
+  if (pieno) { x.fillStyle = glifo; x.fill(p2); } else { x.strokeStyle = glifo; x.lineWidth = 2.1; x.lineCap = x.lineJoin = 'round'; x.stroke(p2); }
+  x.restore();
+}
+function vetroP(P, a, b, w, h, r, tinta = null, on = false) {      // riquadro di vetro dentro il menu
+  const x = P.ctx; x.save(); rett(x, a, b, w, h, r); x.clip();
+  x.fillStyle = on ? 'rgba(139,92,246,.22)' : 'rgba(255,255,255,.06)'; x.fillRect(a, b, w, h);
+  if (tinta) { const t = x.createRadialGradient(a, b, 0, a, b, w); t.addColorStop(0, tinta + '55'); t.addColorStop(1, tinta + '00'); x.fillStyle = t; x.fillRect(a, b, w, h); }
+  const s = x.createLinearGradient(0, b, 0, b + 16); s.addColorStop(0, 'rgba(255,255,255,.28)'); s.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = s; x.fillRect(a, b, w, 16);
+  x.restore(); x.lineWidth = on ? 2 : 1.2; x.strokeStyle = on ? 'rgba(190,165,255,.85)' : 'rgba(255,255,255,.2)'; rett(x, a + .5, b + .5, w - 1, h - 1, r); x.stroke();
+}
+const VIOLA = '#8b5cf6', LIVC = ['#2fbf71', '#f2b51d', '#ef4b4b'];
+function disegnaInformatica(P, y) {
+  const I = A.INF, s = I.stato, x = P.ctx, d = I.data(), t = Math.floor(s.t), g0 = Math.floor(t / 96) * 96;
+  const hh = String(d.getHours()).padStart(2, '0'), mm = String(d.getMinutes()).padStart(2, '0');
+  // card del tempo: play, ora grande, giorno, velocità, andamento della giornata (somma dei tre edifici)
+  vetroP(P, 24, y, 592, 168, 30, VIOLA);
+  const hp = P.hover === 'inf-play';
+  icona(P, s.play ? 'pausa' : 'play', 82, y + 62, hp ? 38 : 36, { fondo: VIOLA, alone: s.play ? VIOLA : null });
+  P.zone.push({ id: 'inf-play', a: 40, b: y + 20, w: 84, h: 84 });
+  testo(P, `${hh}:${mm}`, 140, y + 50, 54, '#f2f5f8', 600);
+  testo(P, `${I.etichetta().split(' · ')[0]} · ottobre 2026`, 142, y + 92, 18, '#b9c3cd');
+  const vz = { id: 'inf-vel', a: 490, b: y + 18, w: 108, h: 38 };
+  x.fillStyle = P.hover === 'inf-vel' ? 'rgba(255,255,255,.2)' : 'rgba(255,255,255,.1)'; rett(x, vz.a, vz.b, vz.w, vz.h, 19); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 1; rett(x, vz.a + .5, vz.b + .5, vz.w - 1, vz.h - 1, 19); x.stroke();
+  testo(P, { .5: '× ½', 2: '× 1', 8: '× 4' }[s.vel], vz.a + vz.w / 2, vz.b + 20, 17, '#e8edf2', 600, 'center'); P.zone.push(vz);
+  const ed = I.edifici, gx = 44, gw = 552, gy = y + 112, gh = 40;
+  const tot = i => ed.reduce((a, E) => a + E.e.serie[g0 + i], 0); let M = 1; for (let i = 0; i < 96; i++) M = Math.max(M, tot(i));
+  const gr = x.createLinearGradient(0, gy, 0, gy + gh); gr.addColorStop(0, 'rgba(167,139,250,.8)'); gr.addColorStop(1, 'rgba(167,139,250,.05)');
+  x.beginPath(); x.moveTo(gx, gy + gh); for (let i = 0; i < 96; i++) x.lineTo(gx + gw * i / 95, gy + gh - gh * tot(i) / M); x.lineTo(gx + gw, gy + gh); x.closePath(); x.fillStyle = gr; x.fill();
+  const mx = gx + gw * (t - g0) / 95; x.fillStyle = '#fff'; x.fillRect(mx - 1.5, gy - 4, 3, gh + 4);
+  x.beginPath(); x.arc(mx, gy + gh - gh * tot(t - g0) / M, 6, 0, 7); x.fill();
+  P.zone.push({ id: 'inf-ora', a: gx, b: gy - 8, w: gw, h: gh + 12, cursore: true });  // si trascina anche sul grafico
+  y += 184;
+  cursoreC(P, 'inf-giorno', `Giorno ${d.getDate()}`, (d.getDate() - 1) / 30, 40, y, 250, VIOLA);
+  cursoreC(P, 'inf-ora', `Ora ${hh}:${mm} · il sole la segue`, (d.getHours() * 4 + d.getMinutes() / 15) / 95, 338, y, 262, VIOLA);
+  y += 66;
+  [['persone', 'Persone', 'persone'], ['colonnine', 'Colonnine', 'fulmine'], ['targhe', 'Targhette', 'targa']].forEach(([k, tt, ic], i) => {
+    const a = 24 + i * 200, id = 'inf-' + k; vetroP(P, a, y, 188, 58, 29, null, s[k]);
+    if (P.hover === id) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, y + 1, 186, 56, 28); x.stroke(); }
+    icona(P, ic, a + 30, y + 29, 19, { fondo: s[k] ? VIOLA : 'rgba(255,255,255,.16)' });
+    testo(P, tt, a + 60, y + 30, 18, s[k] ? '#fff' : '#b9c3cd', 600); P.zone.push({ id, a, b: y, w: 188, h: 58 });
+  });
+  y += 74;
+  testo(P, 'SOLLEVA PER VEDERE DA VICINO', 30, y + 8, 13, '#8593a0', 600); y += 24;
+  const l = I.toccabili();
+  ed.forEach((E, i) => {
+    const o = E.o, id = 'inf-s' + l.indexOf(o), a = 24 + i * 200, v = E.e.serie[t], L = v < E.e.soglie[0] ? 0 : v < E.e.soglie[1] ? 1 : 2;
+    vetroP(P, a, y, 188, 66, 24, LIVC[L], o.su);
+    if (P.hover === id) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, y + 1, 186, 64, 23); x.stroke(); }
+    icona(P, 'edificio', a + 32, y + 33, 20, { fondo: LIVC[L] });
+    testo(P, E.e.nome.replace('Centro Culturale ', ''), a + 62, y + 22, 16, '#f2f5f8', 600);
+    testo(P, `${v} persone`, a + 62, y + 46, 15, '#b9c3cd');
+    P.zone.push({ id, a, b: y, w: 188, h: 66 });
+  });
+  y += 80;
+  if (s.colonnine) {
+    I.colonnine.forEach((C, i) => {
+      const o = C.o, id = 'inf-s' + l.indexOf(o), a = 24 + i * 120, n = C.stalli.filter(z => z.occ).length;
+      vetroP(P, a, y, 110, 52, 26, null, o.su);
+      if (P.hover === id) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, y + 1, 108, 50, 25); x.stroke(); }
+      icona(P, 'fulmine', a + 26, y + 26, 17, { fondo: LIVC[C.stato || 0], alone: LIVC[C.stato || 0] });
+      testo(P, C.c.codice.slice(-3), a + 50, y + 19, 16, '#f2f5f8', 600);
+      testo(P, `${n}/${C.stalli.length} prese`, a + 50, y + 37, 13, '#b9c3cd');
+      P.zone.push({ id, a, b: y, w: 110, h: 52 });
+    });
+    y += 64;
+    const su = l.find(o => o.su && o.nome.startsWith('col-'));
+    if (su) y = testoA(P, I.statoColonnina(su), 30, y, 580, 15, '#e8edf2') + 4;
+  }
+  return testoA(P, 'Presenze misurate dai sensori (Lab 1, ottobre 2026, ogni 15 minuti). Prese delle colonnine: occupazione simulata.', 30, y + 4, 580, 13, '#7d8995') + 14;
+}
+function cursoreC(P, id, t, val, a, b, w, col) {     // cursore con colore della materia
+  const x = P.ctx; testo(P, t, a, b, 16, '#b9c3cd', 500);
+  const y = b + 28; x.fillStyle = 'rgba(255,255,255,.12)'; rett(x, a, y - 4, w, 8, 4); x.fill();
+  const g = x.createLinearGradient(a, 0, a + w, 0); g.addColorStop(0, col + '88'); g.addColorStop(1, col);
+  x.fillStyle = g; rett(x, a, y - 4, Math.max(8, w * val), 8, 4); x.fill();
+  x.save(); x.shadowColor = col; x.shadowBlur = 12; x.beginPath(); x.arc(a + w * val, y, 12, 0, 7); x.fillStyle = '#fff'; x.fill(); x.restore();
+  P.zone.push({ id, a, b: y - 22, w, h: 44, cursore: true });
+}
+
 // ------------------------------------------------------------------ menu (sul palmo sinistro o sul controller sinistro)
 const MAT = { geomatica: '#14b8a6', modellazione: '#ec4899', informatica: '#8b5cf6' };
-function creaMenu() { const P = creaPannello(640, 560, .23); P.mesh.visible = false; scene.add(P.mesh); P.vis = 0; P.mesh.geometry.translate(0, -P.h / 2, 0); return P; }
+function creaMenu() { const P = creaPannello(640, 820, .23); P.mesh.visible = false; scene.add(P.mesh); P.vis = 0; P.mesh.geometry.translate(0, -P.h / 2, 0); return P; }
 function disegnaMenu() {
   const P = menu, x = P.ctx; x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, P.pw, P.ph); P.zone = [];
   const m = A.st.materia;
   testo(P, 'COMALA', 28, 34, 22, '#e8edf2', 600);
   testo(P, st.modo === 'vera' ? 'facciata area 2 · scala 1:1' : 'plastico 1:1000', 128, 35, 16, '#9aa7b4');
-  bottone(P, 'pag-imp', st.pagina === 'imp' ? 'Chiudi' : 'Opzioni', 510, 16, 104, 38, { on: st.pagina === 'imp', piccolo: true });
+  // il menu si può lasciare fermo nello spazio (spillo) e spostare trascinando questa barra; di nuovo lo spillo lo riporta sulla mano
+  icona(P, 'spillo', 540, 35, P.hover === 'fissa' ? 21 : 19, { fondo: st.menuFisso ? '#5ee7ff' : 'rgba(255,255,255,.16)', glifo: st.menuFisso ? '#071016' : '#fff' });
+  P.zone.push({ id: 'fissa', a: 516, b: 11, w: 48, h: 48 });
+  icona(P, 'regola', 592, 35, P.hover === 'pag-imp' ? 21 : 19, { fondo: st.pagina === 'imp' ? '#5ee7ff' : 'rgba(255,255,255,.16)', glifo: st.pagina === 'imp' ? '#071016' : '#fff' });
+  P.zone.push({ id: 'pag-imp', a: 568, b: 11, w: 48, h: 48 });
+  { const x = P.ctx; x.fillStyle = 'rgba(255,255,255,.28)'; rett(x, 290, 30, 64, 6, 3); x.fill(); }   // maniglia per trascinare
   if (st.pagina === 'imp') { fondoDietro(P, disegnaOpzioni(P)); P.tex.needsUpdate = true; return; }
   ['geomatica', 'modellazione', 'informatica'].forEach((k, i) => bottone(P, 'mat-' + k, k[0].toUpperCase() + k.slice(1), 24 + i * 200, 72, 188, 50, { on: m === k, colore: MAT[k] }));
   let y = 146;
@@ -383,8 +518,10 @@ function disegnaMenu() {
     bottone(P, 'vera', st.modo === 'vera' ? 'Torna al plastico' : 'Facciata 1:1 con la nuvola', 24, y, 592, 50, { on: st.modo === 'vera' });
     y += 70;
     y = testoA(P, 'La nuvola della facciata dell’area 2 si vede sollevando la caserma, oppure a grandezza naturale nella vista 1:1.', 28, y, 580, 17) + 18;
+  } else if (A.INF?.stato.pronta) {
+    y = disegnaInformatica(P, y);
   } else {
-    y = testoA(P, 'Informatica · Lab 3: qui arriverà l’applicazione che svilupperemo nel laboratorio. Per ora puoi passare a Geomatica o Modellazione.', 28, y + 6, 580, 19) + 18;
+    y = testoA(P, 'Informatica: caricamento dei dati…', 28, y + 6, 580, 19) + 18;
   }
   fondoDietro(P, y);
   P.tex.needsUpdate = true;
@@ -408,6 +545,11 @@ function trascinaCursore(presa, uv) {
   const z = presa.zona, px = uv.x * menu.pw, v = THREEclamp((px - z.a) / z.w, 0, 1);
   if (z.id === 'esploso') A.esploso.value = v;
   if (z.id === 'ora') { st.ora = 7 + Math.round(v * 12 * 4) / 4; aggiornaSole(); }
+  const I = A.INF;
+  if (I && (z.id === 'inf-giorno' || z.id === 'inf-ora')) {           // anche trascinando sul grafico della giornata
+    const t = Math.floor(I.stato.t), g = Math.floor(t / 96), q = t % 96;
+    I.vai(z.id === 'inf-giorno' ? Math.round(v * 30) * 96 + q : g * 96 + Math.round(v * 95)); I.aggiorna(0, true); aggiornaSole();
+  }
   disegnaMenu();
 }
 function premiPannello(mesh, uv, g, poke = false) {
@@ -428,6 +570,14 @@ function premiPannello(mesh, uv, g, poke = false) {
   else if (id === 'virtuale') { st.virtuale = !st.virtuale; mostraPlasticoVirtuale(st.virtuale); }
   else if (id === 'riallinea') { if (st.modo === 'vera') vaiVera(false); st.pagina = 'materia'; scrivi('comala-ancora', ''); iniziaAllineamento(); }
   else if (id === 'esci') { sessione?.end(); }
+  else if (id === 'fissa') st.menuFisso = !st.menuFisso;
+  else if (id.startsWith('inf-')) {
+    const I = A.INF, k = id.slice(4);
+    if (k === 'play') I.suona();
+    else if (k === 'vel') I.stato.vel = I.stato.vel === 2 ? 8 : I.stato.vel === 8 ? .5 : 2;
+    else if (k[0] === 's' && /^s\d+$/.test(k)) { const o = I.toccabili()[+k.slice(1)]; if (o) o.su ? A.abbassa(o) : A.solleva(o); }
+    else { I.stato[k] = !I.stato[k]; I.aggiorna(0, true); }
+  }
   disegnaMenu();
 }
 function visibilita(k) {
@@ -453,7 +603,8 @@ function passoMenu(dt) {
       pos = new T.Vector3().setFromMatrixPosition(g.grip.matrixWorld).add(new T.Vector3(0, altezzaMenu() + .08, 0));
     }
   }
-  menu.vis = THREEclamp(menu.vis + (pos ? dt : -dt) * 6, 0, 1);
+  if (st.menuFisso) pos = null;
+  menu.vis = THREEclamp(menu.vis + (pos || st.menuFisso ? dt : -dt) * 6, 0, 1);
   if (pos) { menu.mesh.position.lerp(pos, menu.mesh.visible ? .5 : 1); menu.mesh.lookAt(testa); }
   menu.mesh.visible = menu.vis > 0;
   menu.mesh.material.opacity = menu.vis;
@@ -615,7 +766,7 @@ function passoDissolvenza(dt) {
 }
 
 // ------------------------------------------------------------------ fotogramma
-let tPrec = 0;
+let tPrec = 0, infVisore = false;
 function fotogramma(t, frame) {
   const dt = Math.min(.1, tPrec ? (t - tPrec) / 1000 : .016); tPrec = t;
   try {
@@ -632,6 +783,9 @@ function fotogramma(t, frame) {
       passoIngressi(); passoMenu(dt); passoDissolvenza(dt);
       if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
+      if (A.INF && !infVisore) { infVisore = true;
+        A.INF.toccabili().forEach(o => { if (o.nome.startsWith('inf-')) { o.alza = 80; o.scala = 1.8; } else { o.alza = 60; o.scala = 8; } });
+        A.INF.quando(() => { if (st.fase === 'pronto') { aggiornaSole(); disegnaMenu(); } }); }
       A.passo(dt);
     }
   } catch (e) {

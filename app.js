@@ -15,6 +15,17 @@ const mondo = new THREE.Group();
 const parti = {};                               // gruppi per materia
 let plastico, occlusore, matBianco, renderer, scene, camera, controls, sole;
 const orologio = new THREE.Clock();
+let nFoto = 0, INF = null;                     // INF: modulo Informatica (informatica.js), caricato alla prima apertura
+async function caricaInformatica() {
+  if (INF) return INF;
+  const m = await import('./informatica.js' + (VER ? '?v=' + VER : ''));
+  m.avvia({ THREE, S, dato, gruppo: parti.informatica, CC, sollevabile, fascioDaImpronta, fascioScatola, unisci,
+    visore: () => st.modo === 'visore', fotogramma: () => nFoto,
+    occhio: () => (renderer?.xr?.isPresenting ? renderer.xr.getCamera() : camera) });
+  await m.prepara(); INF = m; window.__inf = m;
+  m.quando(aggiornaTempo);
+  return m;
+}
 const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 
 // ------------------------------------------------------------------ caricamento
@@ -674,8 +685,9 @@ function impostaMateria(m) {
   for (const k in parti) parti[k].visible = k === m;
   entrata.m = m; entrata.t = 0; applicaEntrata();
   sollevabili.forEach(o => { if (o.su) abbassa(o); });
-  $('#info').hidden = m !== 'informatica';
-  $('#info').innerHTML = `<h3>Informatica · Lab 3</h3><p>Qui arriverà l'applicazione che svilupperemo nel Lab 3. Per ora puoi passare a Geomatica o Modellazione.</p>`;
+  $('#info').hidden = true;
+  if (m !== 'informatica' && INF) INF.mostra(false);
+  barraTempo(m === 'informatica');
   const op = $('#opzioni'); op.innerHTML = '';
   const chip = (t, k, fn) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.textContent = t; b.dataset.k = k; b.classList.toggle('on', st[k]);
     b.onclick = () => { st[k] = !st[k]; b.classList.toggle('on', st[k]); fn(st[k]); }; op.append(b); };
@@ -685,11 +697,93 @@ function impostaMateria(m) {
     chip('Traffico', 'traffico', v => parti.modellazione.getObjectByName('traffico').visible = v);
     chipAzione();
   }
+  if (m === 'informatica') {
+    caricaInformatica().then(I => { if (st.materia !== 'informatica') return;
+      const t = (testo, k) => chip(testo, k, v => { I.stato[k] = v; I.aggiorna(0, true); });
+      st.persone ??= true; st.colonnine ??= true; st.targhe ??= true;
+      t('Persone', 'persone'); t('Colonnine', 'colonnine'); t('Targhette', 'targhe');
+      I.stato.persone = st.persone; I.stato.colonnine = st.colonnine; I.stato.targhe = st.targhe;
+      chipSolleva(); aggiornaTempo(); });
+  }
   if (m === 'geomatica') {
     caricaNuvole().then(() => { if (st.materia !== 'geomatica') return; chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v); chipAzione(); });
   }
   if (st.modo === 'ar') chipPlastico();
   suggerisci();
+}
+// ------------------------------------------------------------------ Informatica: barra del tempo e sollevamento
+// barra in basso: ▶/❚❚, giorno e ora, cursore su tutto ottobre (con l'andamento delle presenze dei tre edifici
+// disegnato dietro, fine settimana più scuri) e velocità
+function barraTempo(on) {
+  let b = $('#tempo');
+  if (!b && on) {
+    b = document.createElement('div'); b.id = 'tempo';
+    b.innerHTML = `<button class="play" aria-label="Avvia o ferma">▶</button>
+      <div class="info"><b></b><span>presenze misurate · ottobre 2026</span></div>
+      <div class="traccia"><canvas></canvas><input type="range" min="0" max="2975" step="1" aria-label="Momento del mese"></div>
+      <button class="vel">1×</button><button class="sel" aria-label="Scegli un edificio o una colonnina"></button>
+      <div class="scelta" hidden></div>`;
+    document.body.append(b);
+    b.querySelector('.play').onclick = () => INF && INF.suona();
+    b.querySelector('input').oninput = e => { if (INF) { INF.vai(+e.target.value); INF.aggiorna(0, true); } };
+    b.querySelector('.sel').onclick = () => { const l = b.querySelector('.scelta'); l.hidden = !l.hidden; chipSolleva(); };
+    b.querySelector('.vel').onclick = e => { if (!INF) return; INF.stato.vel = INF.stato.vel === 2 ? 8 : INF.stato.vel === 8 ? .5 : 2; aggiornaTempo(); };
+  }
+  if (b) b.hidden = !on || st.modo === 'visore';     // nel visore i comandi sono nel menu sulla mano
+}
+function aggiornaTempo() {
+  const b = $('#tempo'); if (!b || !INF || b.hidden) return;
+  const I = INF, D = I.dati();
+  b.querySelector('.play').textContent = I.stato.play ? '❚❚' : '▶';
+  b.querySelector('.play').classList.toggle('on', I.stato.play);
+  b.querySelector('b').textContent = I.etichetta();
+  b.querySelector('.vel').textContent = { .5: '½ giorno/min', 2: '1 giorno/48 s', 8: '1 giorno/12 s' }[I.stato.vel];
+  const r = b.querySelector('input'); r.max = D.n - 1; if (document.activeElement !== r) r.value = Math.floor(I.stato.t);
+  const cv = b.querySelector('canvas');
+  if (!cv.dataset.ok && cv.clientWidth) {           // andamento del mese: somma dei tre edifici
+    cv.width = cv.clientWidth * 2; cv.height = cv.clientHeight * 2; const x = cv.getContext('2d'), w = cv.width, h = cv.height;
+    const tot = D.edifici[0].serie.map((_, i) => D.edifici.reduce((a, e) => a + e.serie[i], 0)), M = Math.max(...tot);
+    for (let g = 0; g < 31; g++) { const d = I.data(g * 96).getDay(); if (d === 0 || d === 6) { x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(w * g * 96 / D.n, 0, w * 96 / D.n, h); } }
+    const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(139,92,246,.75)'); gr.addColorStop(1, 'rgba(139,92,246,.08)');
+    x.beginPath(); x.moveTo(0, h); tot.forEach((v, i) => x.lineTo(w * i / (D.n - 1), h - (h - 4) * v / M)); x.lineTo(w, h); x.closePath(); x.fillStyle = gr; x.fill();
+    cv.dataset.ok = 1;
+  }
+}
+// scelta compatta sopra la barra del tempo: edifici e colonnine da sollevare (le colonnine sono troppo piccole da
+// toccare sul plastico). Un tocco solleva, un secondo tocco rimette giù.
+function chipSolleva() {
+  const l = $('#tempo .scelta'); if (!l || !INF || st.materia !== 'informatica') return;
+  const tocc = INF.toccabili(), su = tocc.find(o => o.su);
+  $('#tempo .sel').classList.toggle('on', !!su || !l.hidden);
+  if (l.hidden) return;
+  const voce = (o, nome, tipo) => `<button data-i="${tocc.indexOf(o)}" class="${o.su ? 'on' : ''}"><i class="${tipo}"></i>${nome}</button>`;
+  const ed = tocc.filter(o => o.nome.startsWith('inf-')), co = tocc.filter(o => o.nome.startsWith('col-'));
+  l.innerHTML = `<span>Edifici</span>${ed.map(o => voce(o, INF.nomeDi(o), 'ed')).join('')}` +
+    (co.length ? `<span>Colonnine</span>${co.map(o => voce(o, INF.nomeDi(o).replace('Colonnina ', '').replace('Via Giovanni Carlo ', 'Via ').replace('Corso Francesco ', 'C.so '), 'co')).join('')}` : '');
+  l.querySelectorAll('button').forEach(b => b.onclick = () => { const o = tocc[+b.dataset.i]; o.su ? abbassa(o) : solleva(o); l.hidden = true; chipSolleva(); });
+}
+// transizione tra le materie: un'icona animata della materia che «ti porta» nel suo mondo
+const ICONE = {
+  geomatica: `<svg viewBox="0 0 120 120"><g class="scan"><path d="M20 92 Q60 20 100 92" /><path d="M34 92 Q60 42 86 92" /><path d="M48 92 Q60 62 72 92" /></g>
+    <g class="punti">${Array.from({ length: 26 }, (_, i) => `<circle cx="${18 + (i * 37) % 86}" cy="${70 + ((i * 53) % 26)}" r="2.2" style="animation-delay:${(i * .035).toFixed(2)}s"/>`).join('')}</g>
+    <path class="drone" d="M48 26h24M60 26v8M44 22h8M68 22h8" /></svg>`,
+  modellazione: `<svg viewBox="0 0 120 120"><g class="blocchi"><path d="M30 86 L60 100 L90 86 L90 70 L60 84 L30 70Z" style="animation-delay:.0s"/>
+    <path d="M30 66 L60 80 L90 66 L90 50 L60 64 L30 50Z" style="animation-delay:.18s"/><path d="M38 46 L60 56 L82 46 L60 34Z" style="animation-delay:.36s"/></g>
+    <path class="filo" d="M30 70 L30 50 L60 36 L90 50 L90 70 M60 64 L60 84 M38 46 L60 24 L82 46" /></svg>`,
+  informatica: `<svg viewBox="0 0 120 120"><g class="rete"><path d="M60 60 L24 34 M60 60 L96 30 M60 60 L22 88 M60 60 L98 90 M60 60 L60 16 M24 34 L60 16 L96 30 M22 88 L98 90" /></g>
+    <g class="nodi"><circle cx="60" cy="60" r="8"/><circle cx="24" cy="34" r="5"/><circle cx="96" cy="30" r="5"/><circle cx="22" cy="88" r="5"/><circle cx="98" cy="90" r="5"/><circle cx="60" cy="16" r="5"/></g>
+    <g class="impulsi"><circle r="3"><animateMotion dur=".9s" repeatCount="indefinite" path="M24 34 L60 60"/></circle><circle r="3"><animateMotion dur=".9s" begin=".3s" repeatCount="indefinite" path="M98 90 L60 60"/></circle>
+    <circle r="3"><animateMotion dur=".9s" begin=".15s" repeatCount="indefinite" path="M60 60 L96 30"/></circle><circle r="3"><animateMotion dur=".9s" begin=".45s" repeatCount="indefinite" path="M60 60 L22 88"/></circle></g></svg>`,
+};
+const SOTTOTITOLI = { geomatica: 'rilievo · nuvole di punti', modellazione: 'BIM · LOD 3 · KPI', informatica: 'sensori · dati nel tempo' };
+function transizione(m) {                    // solo quando l'utente cambia materia (pulsanti in basso)
+  if (m === st.materia) return;
+  document.querySelector('#transizione')?.remove();
+  const d = document.createElement('div'); d.id = 'transizione'; d.dataset.m = m;
+  d.innerHTML = `<div class="icona">${ICONE[m]}</div><h2>${m[0].toUpperCase() + m.slice(1)}</h2><p>${SOTTOTITOLI[m]}</p>`;
+  document.body.append(d);
+  setTimeout(() => d.classList.add('via'), 1150);
+  setTimeout(() => d.remove(), 1700);
 }
 // prova senza stampa: in AR il plastico si può mostrare bianco invece che come maschera invisibile
 function plasticoVirtuale(v) {
@@ -707,8 +801,9 @@ function chipPlastico() {
 }
 function suggerisci() {
   if (!st.modo) return;
-  const t = { modellazione: 'Tocca la caserma per sollevarla', geomatica: 'Tocca la caserma: si solleva con la nuvola della facciata dell’area 2', informatica: '' }[st.materia];
-  if (agganciato || st.modo === 'anteprima') $('#stato span').textContent = t || 'Informatica: in arrivo';
+  const t = { modellazione: 'Tocca la caserma per sollevarla', geomatica: 'Tocca la caserma: si solleva con la nuvola della facciata dell’area 2',
+    informatica: 'Premi ▶ e guarda la giornata: tocca un edificio o una colonnina per sollevarlo' }[st.materia];
+  if (agganciato || st.modo === 'anteprima') $('#stato span').textContent = t;
 }
 
 // ------------------------------------------------------------------ sollevamento, rotazione, esploso
@@ -716,13 +811,14 @@ function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o
   $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0;
   // pannello piccolo in basso a sinistra, solo per l'esploso della caserma (per rimetterla c'è il pulsante a destra)
   if (o === cas) bordiVisibili(true); $('#pannello').hidden = o !== cas; $('#riga-esploso').hidden = o !== cas; aggiornaAzione();
-  $('#stato span').textContent = 'Resta ferma: girale intorno e avvicinati'; }
+  $('#stato span').textContent = INF && st.materia === 'informatica' ? INF.nomeDi(o) + ' · tocca «Rimetti» per riabbassarlo' : 'Resta ferma: girale intorno e avvicinati'; }
 function abbassa(o) {
   $('#pannello').hidden = true;
   // caserma esplosa: prima i piani si ricompattano (1,2 s), poi scende sul plastico
   const esp = +$('#esploso').value;
   if (o === cas && o.su && esp > .01) { o.ricompatta = { da: esp, t: 0 }; aggiornaAzione(); return; }
   o.su = false; o.ricompatta = null; $('#esploso').value = 0; aggiornaAzione(); suggerisci();
+  if (st.materia === 'informatica') chipSolleva();
 }
 $('#ruota').oninput = e => { const o = attivo(); if (o) { o.rot = +e.target.value * Math.PI / 180; o.vel = 0; } };
 $('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value; };
@@ -809,6 +905,10 @@ function suTocco(x, y) {
   if (st.materia === 'modellazione' && cas) {
     if (ray.intersectObject(cas.pivot, true).some(h => h.object.isMesh && h.object.visible)) { if (!cas.su) solleva(cas); return true; }
   }
+  if (st.materia === 'informatica' && INF) {
+    const l = INF.toccabili(), h = ray.intersectObjects(l.map(o => o.pivot), true).find(h => h.object.isMesh && h.object.visible);
+    if (h) { const o = l.find(o => risaleA(h.object, o.pivot)); if (o && !o.su) { solleva(o); chipSolleva(); } return !!o; }
+  }
   if (st.materia === 'geomatica' && nuvF) {
     const h = ray.intersectObjects(parti.geomatica.children.filter(o => o.userData.tocca), false);
     if (h.length) { if (!nuvF.su) solleva(nuvF); return true; }
@@ -816,6 +916,7 @@ function suTocco(x, y) {
   return false;
 }
 function attivo() { return sollevabili.find(o => o.su); }
+const risaleA = (o, p) => { for (let x = o; x; x = x.parent) if (x === p) return true; return false; };
 // Tocchi sull'oggetto sollevato (pensati per telefono e iPad):
 //  un dito  -> ruota (di lato) e inclina (su e giù), con un po' di inerzia quando si lascia;
 //  due dita -> girano l'oggetto come una manopola e lo ingrandiscono col pizzico.
@@ -875,7 +976,8 @@ function eventi(el) {
 }
 
 function passo(dt = Math.min(orologio.getDelta(), .1)) {
-  if (S) { muoviTraffico(dt); animaSollevabili(dt); animaIntro(dt); if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
+  nFoto++;
+  if (S) { muoviTraffico(dt); animaSollevabili(dt); animaIntro(dt); if (INF && st.materia === 'informatica') INF.aggiorna(dt); if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
 }
 
 // ------------------------------------------------------------------ realtà aumentata (MindAR, marker intorno al plastico)
@@ -1487,7 +1589,7 @@ function avviaAnteprima() {
   renderer.domElement.addEventListener('pointerdown', () => { if (tour.attivo) avviaGiro(false); volo.t = 1; });
   // i pulsanti delle materie in basso tolgono le opzioni: le rimetto
   const imposta0 = impostaMateria; window.__ar.impostaMateria = m => { imposta0(m); chipVirtuali(); };
-  document.querySelectorAll('#materie button').forEach(b => b.onclick = () => { if (tour.attivo) avviaGiro(false); imposta0(b.dataset.materia); chipVirtuali(); });
+  document.querySelectorAll('#materie button').forEach(b => b.onclick = () => { if (tour.attivo) avviaGiro(false); transizione(b.dataset.materia); imposta0(b.dataset.materia); chipVirtuali(); });
   chipVirtuali(); setTimeout(avviaIntro, 900);
   renderer.setAnimationLoop(() => {
     const dt = Math.min(orologio.getDelta(), .1);
@@ -1524,7 +1626,7 @@ async function preparaVisore() {
       THREE, mondo, parti, st, dato, unisci, ease, sollevabili,
       get S() { return S; }, get plastico() { return plastico; }, get sole() { return sole; },
       get cas() { return cas; }, get nuvF() { return nuvF; }, esploso: $('#esploso'),
-      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale,
+      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale, caricaInformatica, get INF() { return INF; }, transizione,
       imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
     });
     msg.textContent = 'Pronto. Mettiti davanti al plastico, dal lato dei marker 1 e 2.';
@@ -1537,7 +1639,7 @@ async function preparaVisore() {
 // ------------------------------------------------------------------ avvio
 document.querySelectorAll('.card').forEach(b => b.onclick = () => { st.materia = b.dataset.materia;
   document.querySelectorAll('.card').forEach(c => c.classList.toggle('attiva', c === b)); });
-document.querySelectorAll('#materie button').forEach(b => b.onclick = () => impostaMateria(b.dataset.materia));
+document.querySelectorAll('#materie button').forEach(b => b.onclick = () => { transizione(b.dataset.materia); impostaMateria(b.dataset.materia); });
 const pronto = carica().catch(e => { $('#carica').textContent = 'Errore nel caricamento: ' + e.message; throw e; });
 $('#avvia').onclick = async () => { permessoMovimento(); await pronto; impostaMateria(st.materia);
   avviaAR().catch(e => { $('#stato span').textContent = 'Fotocamera non disponibile: ' + e.message; }); };
