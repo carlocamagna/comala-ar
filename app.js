@@ -761,7 +761,8 @@ function eventi(el) {
     const o = attivo();
     if (dita.size === 1) {
       partenza = { x: e.clientX, y: e.clientY, t: performance.now() };
-      gesto.oggetto = !!o && (st.modo === 'ar' || toccaOggetto(o, e.clientX, e.clientY));
+      // l'oggetto sollevato resta FERMO (scelta dell'utente, 14/12): le dita muovono solo la vista (girare intorno, zoom)
+      gesto.oggetto = false;
       if (o) o.vel = 0;
     }
     if (dita.size === 2 && gesto.oggetto) { gesto.ang = angDita(); gesto.dist = distDita(); }
@@ -791,7 +792,6 @@ function eventi(el) {
     if (dita.size === 0) { if (controls) controls.enabled = true; gesto.oggetto = false; }
   };
   el.addEventListener('pointerup', fine); el.addEventListener('pointercancel', fine);
-  el.addEventListener('wheel', e => { const o = attivo(); if (o) { o.zoom = THREE.MathUtils.clamp(o.zoom * (e.deltaY < 0 ? 1.08 : .92), .5, 2.5); $('#zoom').value = o.zoom; e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
 }
 
 function passo(dt = Math.min(orologio.getDelta(), .1)) {
@@ -1188,8 +1188,8 @@ function mostraGesti() {             // promemoria dei gesti, sparisce da solo o
   const d = document.createElement('div'); d.id = 'gesti';
   const touch = matchMedia('(pointer: coarse)').matches;
   d.innerHTML = touch
-    ? '<b>Un dito</b> ruota la vista · <b>due dita</b> spostano · <b>pizzico</b> zoom<br><b>Tocca la caserma</b> per sollevarla: poi un dito la gira, due dita la ruotano e la ingrandiscono'
-    : '<b>Trascina</b> per ruotare · <b>tasto destro</b> per spostare · <b>rotella</b> per lo zoom<br><b>Clic sulla caserma</b> per sollevarla: poi trascina per girarla, rotella per ingrandirla';
+    ? '<b>Un dito</b> gira intorno · <b>due dita</b> spostano · <b>pizzico</b> zoom<br><b>Tocca la caserma</b> per sollevarla: resta ferma, girale intorno e avvicinati'
+    : '<b>Trascina</b> per girare intorno · <b>tasto destro</b> per spostare · <b>rotella</b> per lo zoom<br><b>Clic sulla caserma</b> per sollevarla: resta ferma, girale intorno e avvicinati';
   $('#hud').append(d);
   const via = () => { d.classList.add('via'); setTimeout(() => d.remove(), 600); };
   setTimeout(via, 7000); addEventListener('pointerdown', via, { once: true });
