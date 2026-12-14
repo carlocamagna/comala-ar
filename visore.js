@@ -427,7 +427,7 @@ function disegnaInformatica(P, y) {
   x.beginPath(); x.arc(mx, gy + gh - gh * tot(t - g0) / M, 6, 0, 7); x.fill();
   P.zone.push({ id: 'inf-ora', a: gx, b: gy - 8, w: gw, h: gh + 12, cursore: true });  // trascinando sul grafico si cambia ora
   y += 184;
-  testo(P, 'TOCCA PER SOLLEVARE', 30, y + 8, 13, '#8593a0', 600); y += 24;
+  testo(P, 'Tocca un edificio o una colonnina per vederlo da vicino', 30, y + 8, 16, '#e8edf2', 600); y += 28;
   const l = I.toccabili();
   ed.forEach((E, i) => {
     const o = E.o, id = 'inf-s' + l.indexOf(o), a = 24 + i * 200, v = E.e.serie[t], L = v < E.e.soglie[0] ? 0 : v < E.e.soglie[1] ? 1 : 2;
@@ -440,15 +440,16 @@ function disegnaInformatica(P, y) {
   });
   y += 80;
   if (s.colonnine) {
-    I.colonnine.forEach((C, i) => {
-      const o = C.o, id = 'inf-s' + l.indexOf(o), a = 24 + i * 120, n = C.stalli.filter(z => z.occ).length;
-      vetroP(P, a, y, 110, 52, 26, null, o.su);
-      if (P.hover === id) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, y + 1, 108, 50, 25); x.stroke(); }
-      icona(P, 'fulmine', a + 26, y + 26, 17, { fondo: LIVC[C.stato || 0], alone: LIVC[C.stato || 0] });
-      testo(P, C.c.codice.slice(-3), a + 50, y + 19, 16, '#f2f5f8', 600);
-      testo(P, `${n}/${C.stalli.length} prese`, a + 50, y + 37, 13, '#b9c3cd');
-      P.zone.push({ id, a, b: y, w: 110, h: 52 });
+    I.colonnine.forEach((C, i) => {             // schede come gli edifici: nome breve e stato a parole («Parzialmente occupata 1/2»)
+      const o = C.o, id = 'inf-s' + l.indexOf(o), a = 24 + (i % 3) * 200, b = y + Math.floor(i / 3) * 70, p = I.statoParole(C);
+      vetroP(P, a, b, 188, 60, 22, p.colore, o.su);
+      if (P.hover === id) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, b + 1, 186, 58, 21); x.stroke(); }
+      icona(P, 'fulmine', a + 30, b + 30, 18, { fondo: p.colore, alone: p.colore });
+      testo(P, C.c.codice.slice(-3) + ' · ' + I.nomeBreve(C), a + 58, b + 20, 15, '#f2f5f8', 600);
+      testo(P, `${p.parola} ${p.n}/${p.N}`, a + 58, b + 42, p.st === 1 ? 12.5 : 14, p.colore, 600);
+      P.zone.push({ id, a, b, w: 188, h: 60 });
     });
+    y += 140 - 64;
     y += 64;
     const su = l.find(o => o.su && o.nome.startsWith('col-'));
     if (su) y = testoA(P, I.statoColonnina(su), 30, y, 580, 15, '#e8edf2') + 4;

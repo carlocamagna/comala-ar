@@ -716,12 +716,12 @@ function barraTempo(on) {
     b.innerHTML = `<button class="play" aria-label="Avvia o ferma">▶</button>
       <div class="info"><b></b><span>presenze misurate · ottobre 2026</span></div>
       <div class="traccia"><canvas></canvas><input type="range" min="0" max="2975" step="1" aria-label="Momento del mese"></div>
-      <button class="sel" aria-label="Scegli un edificio o una colonnina"></button>
+      <button class="sel nuovo" aria-label="Scegli un edificio o una colonnina da vedere da vicino"><span>Vedi da vicino</span></button>
       <div class="scelta" hidden></div>`;
     document.body.append(b);
     b.querySelector('.play').onclick = () => INF && INF.suona();
     b.querySelector('input').oninput = e => { if (INF) { INF.vai(+e.target.value); INF.aggiorna(0, true); } };
-    b.querySelector('.sel').onclick = () => { const l = b.querySelector('.scelta'); l.hidden = !l.hidden; chipSolleva(); };
+    b.querySelector('.sel').onclick = e => { const su = INF?.toccabili().find(o => o.su); if (su) { abbassa(su); chipSolleva(); return; } const l = b.querySelector('.scelta'); l.hidden = !l.hidden; e.currentTarget.classList.remove('nuovo'); chipSolleva(); };
   }
   if (b) b.hidden = !on || st.modo === 'visore';     // nel visore i comandi sono nel menu sulla mano
 }
@@ -730,7 +730,8 @@ function aggiornaTempo() {
   const I = INF, D = I.dati();
   b.querySelector('.play').textContent = I.stato.play ? '❚❚' : '▶';
   b.querySelector('.play').classList.toggle('on', I.stato.play);
-  b.querySelector('b').textContent = I.etichetta();
+  b.querySelector('.info b').textContent = I.etichetta();
+  if (!b.querySelector('.scelta').hidden) chipSolleva();
   const r = b.querySelector('input'); r.max = D.n - 1; if (document.activeElement !== r) r.value = Math.floor(I.stato.t);
   const cv = b.querySelector('canvas');
   if (!cv.dataset.ok && cv.clientWidth) {           // andamento del mese: somma dei tre edifici
@@ -746,13 +747,16 @@ function aggiornaTempo() {
 // toccare sul plastico). Un tocco solleva, un secondo tocco rimette giù.
 function chipSolleva() {
   const l = $('#tempo .scelta'); if (!l || !INF || st.materia !== 'informatica') return;
-  const tocc = INF.toccabili(), su = tocc.find(o => o.su);
+  const I = INF, tocc = I.toccabili(), su = tocc.find(o => o.su);
   $('#tempo .sel').classList.toggle('on', !!su || !l.hidden);
+  $('#tempo .sel span').textContent = su ? 'Rimetti giù' : 'Vedi da vicino';
   if (l.hidden) return;
-  const voce = (o, nome, tipo) => `<button data-i="${tocc.indexOf(o)}" class="${o.su ? 'on' : ''}"><i class="${tipo}"></i>${nome}</button>`;
-  const ed = tocc.filter(o => o.nome.startsWith('inf-')), co = tocc.filter(o => o.nome.startsWith('col-'));
-  l.innerHTML = `<span>Edifici</span>${ed.map(o => voce(o, INF.nomeDi(o), 'ed')).join('')}` +
-    (co.length ? `<span>Colonnine</span>${co.map(o => voce(o, INF.nomeDi(o).replace('Colonnina ', '').replace('Via Giovanni Carlo ', 'Via ').replace('Corso Francesco ', 'C.so '), 'co')).join('')}` : '');
+  // ogni voce: icona tonda del colore attuale, nome e stato (persone presenti / prese occupate), aggiornati col tempo
+  const voce = (o, nome, sotto, tipo, col) => `<button data-i="${tocc.indexOf(o)}" class="${o.su ? 'on' : ''}"><i class="${tipo}" style="--c:${col}"></i>
+    <span class="t"><b>${nome}</b><small>${sotto}</small></span></button>`;
+  const ed = I.edifici.map(E => { const { v, colore } = I.livelloEdificio(E); return voce(E.o, E.e.nome.replace('Centro Culturale ', ''), `${v} persone`, 'ed', colore); });
+  const co = I.colonnine.map(C => { const p = I.statoParole(C); return voce(C.o, C.c.codice.slice(-3) + ' · ' + I.nomeBreve(C), `${p.parola} ${p.n}/${p.N}`, 'co', p.colore); });
+  l.innerHTML = `<p>Tocca per sollevarlo e guardarlo da vicino</p><span>Edifici</span>${ed.join('')}<span>Colonnine di ricarica</span>${co.join('')}`;
   l.querySelectorAll('button').forEach(b => b.onclick = () => { const o = tocc[+b.dataset.i]; o.su ? abbassa(o) : solleva(o); l.hidden = true; chipSolleva(); });
 }
 // transizione tra le materie: un'icona animata della materia che «ti porta» nel suo mondo

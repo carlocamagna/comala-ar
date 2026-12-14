@@ -352,6 +352,14 @@ export function nomeDi(o) {
   const C = col.find(x => x.o === o); return C ? 'Colonnina ' + C.c.indirizzo : '';
 }
 // piccolo riassunto per la colonnina sollevata
+export function nomeBreve(C) {                  // «Bixio», «Adriano 8», «Cavalli 33»
+  return C.c.indirizzo.replace(/\s*\(.*\)$/, '').replace(/^(Corso|Via|Piazza)\s+/, '').replace(/^(Francesco|Nino|Giovanni Carlo)\s+/, '');
+}
+export function statoParole(C) {                // stesso testo della targhetta sopra la colonnina
+  const n = C.stalli.filter(z => z.occ).length, N = C.stalli.length, st = C.stato || 0;
+  return { parola: st === 0 ? 'Libera' : st === 1 ? 'Parzialmente occupata' : 'Occupata', n, N, colore: hex(STATO[st]), st };
+}
+export const livelloEdificio = E => { const v = E.e.serie[Math.floor(inf.t)]; return { v, colore: hex(LIV[livello(E.e, v)].c) }; };
 export function statoColonnina(o) {
   const C = col.find(x => x.o === o); if (!C) return '';
   const n = C.stalli.filter(s => s.occ).length;
