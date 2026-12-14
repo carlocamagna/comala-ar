@@ -556,8 +556,10 @@ async function caricaNuvole() {
   })();
   return nuvoleCaricate;
 }
-function dimPunti() {          // in AR le unità sono larghezze del marker: la dimensione dei punti va riscalata
-  const k = st.modo === 'ar' ? 1 / S.marker[0].lato : 1;
+// in AR le unità sono larghezze del marker, nel visore metri (mondo scalato): la dimensione dei punti va riscalata
+const kPunti = () => st.modo === 'ar' ? 1 / S.marker[0].lato : st.modo === 'visore' ? mondo.getWorldScale(new THREE.Vector3()).x : 1;
+function dimPunti() {
+  const k = kPunti();
   parti.geomatica.traverse(o => { if (o.isPoints) o.material.size = o.userData.dim * k * (o.parent?.parent === mondo ? 1 : 1); });
 }
 
@@ -742,7 +744,7 @@ function animaSollevabili(dt) {
       strati.forEach((s, i) => s && (s.position.y = (o.su ? esp : 0) * i * 10 * e));
       if (o.k === 0 && !o.su) bordiVisibili(false);
     }
-    if (o === nuvF) { o.contenuto.visible = o.k > 0; o.punti.material.size = o.punti.userData.dim * (1 + e * .4) * (st.modo === 'ar' ? 1 / S.marker[0].lato : 1); }
+    if (o === nuvF) { o.contenuto.visible = o.k > 0; o.punti.material.size = o.punti.userData.dim * (1 + e * .4) * kPunti(); }
     if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0; }
   }
   // modello virtuale: con un oggetto sollevato la vista gira attorno al SUO centro (per la nuvola: il centro della
@@ -1463,6 +1465,43 @@ function avviaAnteprima() {
   });
 }
 
+// ------------------------------------------------------------------ visore Meta Quest (visore.js, WebXR)
+// Il sito riconosce il browser del Quest e mostra la sua pagina d'ingresso; ?visore=1 la forza (prove), ?visore=0 la toglie.
+const parVisore = new URLSearchParams(location.search).get('visore');
+const eVisore = parVisore === '1' || (parVisore !== '0' && /OculusBrowser|Quest/i.test(navigator.userAgent));
+let modVisore = null;
+async function preparaVisore() {
+  document.documentElement.dataset.visore = '1';
+  $('#intro').hidden = true; $('#visore-pagina').hidden = false;
+  const msg = $('#visore-stato'), bt = $('#visore-entra');
+  try {
+    // prove sul computer: ?visore=1&emula=1 carica l'emulatore WebXR di Meta (IWER) con un Quest 3 finto
+    if (new URLSearchParams(location.search).get('emula')) {
+      const { XRDevice, metaQuest3 } = await import('https://cdn.jsdelivr.net/npm/iwer@2.9.2/build/iwer.module.js');
+      const dev = new XRDevice(metaQuest3); dev.installRuntime({ forceInstall: true }); dev.position.set(0, 1.6, .55);
+      window.__xr = dev;
+    }
+    const ok = navigator.xr && await navigator.xr.isSessionSupported('immersive-ar');
+    if (!ok) { msg.textContent = 'Questo browser non apre la realtà mista (WebXR): apri la pagina nel browser del Meta Quest.'; return; }
+    msg.textContent = 'Carico il modello…';
+    await pronto;
+    st.modo = 'visore';
+    modVisore = await import('./visore.js' + (VER ? '?v=' + VER : ''));
+    await document.fonts?.ready;
+    await modVisore.avvia({
+      THREE, mondo, parti, st, dato, unisci, ease, sollevabili,
+      get S() { return S; }, get plastico() { return plastico; }, get sole() { return sole; },
+      get cas() { return cas; }, get nuvF() { return nuvF; }, esploso: $('#esploso'),
+      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti,
+      imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
+    });
+    msg.textContent = 'Pronto. Mettiti davanti al plastico, dal lato dei marker 1 e 2.';
+    window.__visore = modVisore;
+    bt.disabled = false;
+  } catch (e) { msg.textContent = 'Errore: ' + e.message; throw e; }
+  bt.onclick = () => modVisore.entra().catch(e => { msg.textContent = 'Non riesco ad aprire la realtà mista: ' + e.message; });
+}
+
 // ------------------------------------------------------------------ avvio
 document.querySelectorAll('.card').forEach(b => b.onclick = () => { st.materia = b.dataset.materia;
   document.querySelectorAll('.card').forEach(c => c.classList.toggle('attiva', c === b)); });
@@ -1481,6 +1520,7 @@ if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
   st.materia = daLink[0];
   document.querySelectorAll('#intro [data-materia]').forEach(b => b.classList.toggle('attiva', b.dataset.materia === st.materia));
 }
-if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
+if (eVisore) preparaVisore();
+else if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
 ['gesturestart', 'gesturechange', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
 window.__ar = { auto, plasticoVirtuale, stimaAllineamento, matCorr, corr, get plastico() { return plastico; }, get renderer() { return renderer; }, THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)), apriIsola: () => apriIsola(attivo()), chiudiIsola, isola };

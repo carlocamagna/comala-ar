@@ -7,7 +7,7 @@
 <title>COMALA in realtà aumentata</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
-<link rel="stylesheet" href="stile.css?v=20261215f">
+<link rel="stylesheet" href="stile.css?v=20261215g">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -41,6 +41,19 @@
   <button id="anteprima" class="secondario">Modello virtuale, senza plastico</button>
   <p class="nota">Il plastico ricostruito in 3D sul tavolo: per vedere grafica, animazioni e materie anche senza la stampa. C'è anche il giro automatico.</p>
   <p id="carica" class="nota"></p>
+</section>
+
+<section id="visore-pagina" hidden>
+  <p class="occhiello">Ex Caserma La Marmora · Torino · Meta Quest</p>
+  <h1>COMALA<br><span>nel visore</span></h1>
+  <ol class="passi">
+    <li><b>Aggancio</b> · la prima volta tocca con l’indice destro due angoli del plastico (marker 1 e 2). Il visore se lo ricorda.</li>
+    <li><b>Indica e pizzica</b> · come col mouse: indichi con la mano e unisci pollice e indice. Con i controller: grilletto.</li>
+    <li><b>Menu</b> · gira il palmo sinistro verso di te (o guarda il controller sinistro).</li>
+    <li><b>Caserma</b> · pizzicala per sollevarla, tienila per girarla, con due mani allontanale per esploderla.</li>
+  </ol>
+  <button id="visore-entra" class="primario" disabled>Entra</button>
+  <p id="visore-stato" class="nota">Preparo…</p>
 </section>
 
 <div id="hud" hidden>
@@ -99,6 +112,6 @@
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason || {}; mostra((r.message || String(r)) + (r.stack ? '\n' + String(r.stack).split('\n').slice(0, 3).join('\n') : '')); });
 })();
 </script>
-<script type="module" src="app.js?v=20261215e"></script>
+<script type="module" src="app.js?v=20261215f"></script>
 </body>
 </html>

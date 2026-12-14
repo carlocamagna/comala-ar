@@ -1,0 +1,648 @@
+// COMALA sul visore Meta Quest (WebXR, 14/12/2026). Stessa scena della web app (app.js), vista nel visore:
+//  · plastico vero visto attraverso le telecamere del visore (passthrough), modello agganciato toccando 2 angoli;
+//    l'aggancio resta salvato nel visore (ancora persistente), così il set per i professori si prepara una volta;
+//  · mani o controller: si indica e si pizzica (o si preme il grilletto); menu sul palmo sinistro (o sul controller);
+//  · caserma sollevata: si afferra e si gira, con due mani si esplode;
+//  · KPI sulle masse (Modellazione), ombre con il sole vero di Torino, vista 1:1 davanti alla facciata dell'area 2.
+// Unità: nel mondo XR metri; il modello (mondo) resta in mm del plastico (1 m reale = 1 mm), scalato di 0,001.
+let T, A, renderer, scene, camera, sessione, rif;
+const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true };
+const ancora = { g: null, xr: null, chiesta: null, mat: null };
+let vera, cielo, buio, catcher, kpiMesh, kpiDati, scheda, menu, avvisoP, guida;
+const ingressi = [];                         // { i, src, ctrl, grip, mano, raggio, punto, hover, premuto, presa }
+const _v = new Array(8).fill(0).map(() => null);
+
+export async function avvia(api) {
+  A = api; T = api.THREE; ray = new T.Raycaster();
+  for (let i = 0; i < _v.length; i++) _v[i] = new T.Vector3();
+  renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight);
+  renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor');
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+  document.getElementById('ar').append(renderer.domElement);
+  scene = new T.Scene();
+  camera = new T.PerspectiveCamera(50, innerWidth / innerHeight, .01, 4000);
+  A.imposta(renderer, scene, camera);
+
+  ancora.g = new T.Group(); ancora.g.matrixAutoUpdate = false; scene.add(ancora.g);
+  vera = new T.Group(); scene.add(vera);
+  ancora.g.add(A.mondo); A.mondo.scale.setScalar(.001);
+  A.mondo.visible = false;
+  preparaScena();
+  creaIngressi();
+  menu = creaMenu();
+  avvisoP = creaPannello(560, 120, .19); avvisoP.mesh.visible = false; scene.add(avvisoP.mesh);
+  guida = creaPannello(900, 380, .42); guida.mesh.visible = false; scene.add(guida.mesh);
+  scheda = creaPannello(620, 300, .17); scheda.mesh.visible = false; scene.add(scheda.mesh);
+  buio = new T.Mesh(new T.SphereGeometry(.4, 16, 12), new T.MeshBasicMaterial({ color: 0, side: T.BackSide, transparent: true, opacity: 0, depthTest: false }));
+  buio.renderOrder = 999; scene.add(buio);
+  renderer.setAnimationLoop(fotogramma);
+}
+
+// ------------------------------------------------------------------ sessione
+export async function entra() {
+  const opz = { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'anchors', 'plane-detection', 'hit-test'] };
+  sessione = await navigator.xr.requestSession('immersive-ar', opz);
+  await renderer.xr.setSession(sessione);
+  rif = renderer.xr.getReferenceSpace();
+  sessione.addEventListener('end', () => { st.fase = 'fuori'; document.getElementById('visore-pagina').hidden = false; });
+  document.getElementById('visore-pagina').hidden = true;
+  A.mondo.visible = false;
+  // aggancio già salvato nel visore? (ancora persistente): si riprende, altrimenti si allinea toccando 2 angoli
+  const h = leggi('comala-ancora');
+  if (h && sessione.restorePersistentAnchor) {
+    try {
+      ancora.xr = await sessione.restorePersistentAnchor(h);
+      st.fase = 'ripresa'; mostraGuida('ripresa'); return;
+    } catch (e) { scrivi('comala-ancora', ''); }
+  }
+  iniziaAllineamento();
+}
+
+// ------------------------------------------------------------------ scena: ombre sul plastico vero, cielo per la vista 1:1
+function preparaScena() {
+  const { mondo, plastico, S } = A;
+  // il plastico vero è una maschera invisibile (come sul telefono); sopra, un «ricevitore» che mostra solo le ombre
+  catcher = new T.Group();
+  const matOmbra = new T.ShadowMaterial({ opacity: .32, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  plastico.traverse(o => { if (o.isMesh) { o.castShadow = true; const m = new T.Mesh(o.geometry, matOmbra); m.applyMatrix4(o.matrix); m.receiveShadow = true; m.renderOrder = 1; catcher.add(m); } });
+  mondo.add(catcher);
+  A.parti.modellazione.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  mondo.traverse(o => { if (o.isMesh && o.parent?.name === 'strade') o.receiveShadow = true; });
+  const sole = A.sole;
+  sole.castShadow = true; sole.shadow.mapSize.set(2048, 2048); sole.shadow.bias = -.0008; sole.shadow.normalBias = .6;
+  aggiornaSole();
+  // cielo e nebbia, solo nella vista 1:1 (coprono la stanza)
+  const g = new T.SphereGeometry(1500, 32, 16);
+  cielo = new T.Mesh(g, new T.ShaderMaterial({ side: T.BackSide, depthWrite: false, uniforms: {},
+    vertexShader: 'varying vec3 p; void main(){ p = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }',
+    fragmentShader: 'varying vec3 p; void main(){ float h = clamp(p.y, -.1, 1.); vec3 c = mix(vec3(.86,.89,.92), vec3(.42,.62,.86), pow(max(h,0.), .55)); if (h < 0.) c = vec3(.80,.81,.80); gl_FragColor = vec4(c, 1.); }' }));
+  cielo.renderOrder = -10; cielo.visible = false; scene.add(cielo);
+  scene.add(new T.AmbientLight(0xffffff, .25));
+}
+
+// sole di Torino: data (21 dicembre, 21 marzo, 21 giugno) e ora solare -> direzione nel modello (nord da scena.json)
+function direzioneSole() {
+  const giorni = [355, 80, 172][st.stagione], lat = (A.S.latitudine || 45.07) * Math.PI / 180;
+  const decl = 23.44 * Math.PI / 180 * Math.sin(2 * Math.PI * (284 + giorni) / 365);
+  const H = (st.ora - 12) * 15 * Math.PI / 180;
+  const sinh = Math.sin(lat) * Math.sin(decl) + Math.cos(lat) * Math.cos(decl) * Math.cos(H);
+  const h = Math.asin(sinh);
+  let az = Math.acos(THREEclamp((Math.sin(decl) - Math.sin(h) * Math.sin(lat)) / (Math.cos(h) * Math.cos(lat)), -1, 1));
+  if (H > 0) az = 2 * Math.PI - az;                         // azimut da nord, in senso orario
+  const [nx, ny] = A.S.nord || [0, 1], ex = ny, ey = -nx;    // est = nord ruotato di 90° in senso orario
+  const dx = Math.cos(h) * (Math.sin(az) * ex + Math.cos(az) * nx), dy = Math.cos(h) * (Math.sin(az) * ey + Math.cos(az) * ny);
+  return { v: new T.Vector3(dx, Math.max(Math.sin(h), .05), -dy).normalize(), alto: h };
+}
+const THREEclamp = (x, a, b) => Math.min(b, Math.max(a, x));
+function aggiornaSole() {
+  const { sole, S } = A, d = direzioneSole();
+  const c = st.modo === 'vera' ? centro1a1() : new T.Vector3(S.W / 2, 0, -S.H / 2);
+  sole.target.position.copy(c);
+  const dist = st.modo === 'vera' ? 300 : 900;
+  sole.position.copy(c).addScaledVector(d.v, dist);
+  sole.intensity = 1.2 + 1.6 * Math.max(0, Math.sin(d.alto));
+  const sc = st.modo === 'vera' ? 1 : .001, r = st.modo === 'vera' ? 110 : 460;   // riquadro delle ombre in mm del modello
+  Object.assign(sole.shadow.camera, { left: -r * sc, right: r * sc, top: r * sc, bottom: -r * sc, near: 10 * sc, far: 2 * dist * sc });
+  sole.shadow.camera.updateProjectionMatrix();
+  sole.castShadow = st.ombre;
+}
+
+// ------------------------------------------------------------------ allineamento: due angoli del plastico
+// L'utente tocca con la punta dell'indice destro l'angolo del plastico vicino al marker 1 e poi quello vicino al
+// marker 2 e tiene fermo il dito un attimo (oppure appoggia la punta del controller e preme il grilletto).
+const al = { punti: [], fermo: 0, ultimo: null, anello: null };
+function iniziaAllineamento() {
+  st.fase = 'allinea'; al.punti = []; al.fermo = 0; al.ultimo = null;
+  A.mondo.visible = false; ancora.xr = null; scheda.mesh.visible = false;
+  mostraGuida('angolo1');
+  if (!al.anello) {
+    al.anello = new T.Mesh(new T.RingGeometry(.009, .0125, 40, 1, 0, Math.PI * 2), new T.MeshBasicMaterial({ color: 0x5ee7ff, transparent: true, opacity: .9, depthTest: false, side: T.DoubleSide }));
+    al.anello.renderOrder = 998; scene.add(al.anello);
+  }
+}
+function puntaDestra() {                // punta dell'indice destro (mano) o del controller destro
+  for (const g of ingressi) {
+    if (g.src?.handedness !== 'right') continue;
+    if (g.src.hand) { const j = g.mano.joints['index-finger-tip']; if (j && j.visible !== false) return { p: j.position.clone(), mano: true }; }
+    else return { p: new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld), mano: false };
+  }
+  return null;
+}
+function passoAllineamento(dt) {
+  const t = puntaDestra(); al.anello.visible = !!t;
+  if (!t) return;
+  al.anello.position.copy(t.p); al.anello.quaternion.copy(renderer.xr.getCamera().quaternion);
+  if (!t.mano) return;                        // controller: si conferma col grilletto (vedi seleziona)
+  const v = al.ultimo ? t.p.distanceTo(al.ultimo) / Math.max(dt, 1e-3) : 1; al.ultimo = t.p.clone();
+  al.fermo = v < .02 ? al.fermo + dt : 0;
+  const k = Math.min(1, al.fermo / 1.1);
+  al.anello.geometry.dispose(); al.anello.geometry = new T.RingGeometry(.009, .0125, 40, 1, 0, Math.PI * 2 * Math.max(.02, k));
+  if (k >= 1) { registraAngolo(t.p); al.fermo = -0.8; }
+}
+function registraAngolo(p) {
+  if (al.punti.length && p.distanceTo(al.punti[0]) < .1) { avviso('Troppo vicino al primo angolo'); return; }
+  al.punti.push(p.clone()); vibra(); avviso(al.punti.length === 1 ? 'Primo angolo preso' : 'Secondo angolo preso');
+  if (al.punti.length === 1) { mostraGuida('angolo2'); return; }
+  // posa del plastico: origine nell'angolo del marker 1, asse x verso l'angolo del marker 2, base sul tavolo
+  const [p0, p1] = al.punti, d = p1.clone().sub(p0); d.y = 0;
+  const lung = d.length(), atteso = A.S.W / 1000;
+  const th = Math.atan2(-d.z, d.x);
+  const y = (p0.y + p1.y) / 2 - .009;                    // la punta del dito sta circa 9 mm sopra lo spigolo toccato
+  const m = new T.Matrix4().compose(new T.Vector3(p0.x, y, p0.z), new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), th), new T.Vector3(1, 1, 1));
+  ancora.mat = m; ancora.g.matrix.copy(m); ancora.chiesta = m.clone();
+  al.anello.visible = false;
+  const err = Math.abs(lung - atteso);
+  st.fase = 'controllo'; A.mondo.visible = true; mostraPlasticoVirtuale(true);
+  mostraGuida('controllo', err > .025 ? `Attenzione: tra i due angoli ho misurato ${(lung * 100).toFixed(1)} cm, il plastico ne misura ${(atteso * 100).toFixed(1)}. Forse hai toccato un angolo sbagliato.` : '');
+}
+async function creaAncora(frame) {          // ancora del visore nella posa del plastico; si salva per le prossime volte
+  const m = ancora.chiesta; ancora.chiesta = null;
+  if (!frame.createAnchor) return;
+  try {
+    const p = new T.Vector3(), q = new T.Quaternion(); m.decompose(p, q, new T.Vector3());
+    const a = await frame.createAnchor(new XRRigidTransform(p, q), rif);
+    ancora.xr = a;
+    if (a.requestPersistentHandle) { const h = await a.requestPersistentHandle(); scrivi('comala-ancora', h); }
+  } catch (e) { /* senza ancore resta la posa calcolata */ }
+}
+function conferma() {
+  st.fase = 'pronto'; mostraPlasticoVirtuale(st.virtuale); guida.mesh.visible = false;
+  A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu();
+  avviso('Gira il palmo sinistro verso di te: si apre il menu');
+}
+
+// ------------------------------------------------------------------ ingressi: mani e controller
+function creaIngressi() {
+  for (let i = 0; i < 2; i++) {
+    const ctrl = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), mano = renderer.xr.getHand(i);
+    scene.add(ctrl, grip, mano);
+    const geo = new T.BufferGeometry().setFromPoints([new T.Vector3(0, 0, 0), new T.Vector3(0, 0, -1)]);
+    geo.setAttribute('color', new T.Float32BufferAttribute([.37, .91, 1, .37, .91, 1], 3));
+    const raggio = new T.Line(geo, new T.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: .55, depthTest: false }));
+    raggio.renderOrder = 997; ctrl.add(raggio);
+    const punto = new T.Mesh(new T.SphereGeometry(.004, 12, 8), new T.MeshBasicMaterial({ color: 0x5ee7ff, depthTest: false }));
+    punto.renderOrder = 997; scene.add(punto);
+    const g = { i, src: null, ctrl, grip, mano, raggio, punto, hover: null, premuto: false, presa: null, tocco: false };
+    ctrl.addEventListener('connected', e => { g.src = e.data; });
+    ctrl.addEventListener('disconnected', () => { g.src = null; g.presa = null; });
+    ctrl.addEventListener('selectstart', () => seleziona(g, true));
+    ctrl.addEventListener('selectend', () => seleziona(g, false));
+    ingressi.push(g);
+  }
+}
+let ray;
+function bersagli() {
+  const b = [];
+  if (menu.mesh.visible) b.push(menu.mesh);
+  if (guida.mesh.visible) b.push(guida.mesh);
+  if (scheda.mesh.visible) b.push(scheda.mesh);
+  if (st.fase !== 'pronto') return b;
+  const cas = A.cas, nuv = A.nuvF;
+  if (st.modo === 'plastico' && A.st.materia === 'modellazione' && cas) b.push(cas.pivot);
+  if (st.modo === 'plastico' && A.st.materia === 'geomatica' && nuv) A.parti.geomatica.children.forEach(o => o.userData.tocca && b.push(o));
+  if (st.kpi && kpiMesh?.visible && !cas?.su) b.push(kpiMesh);
+  if (st.modo === 'vera') b.push(A.plastico, A.mondo.getObjectByName('strade'));
+  return b;
+}
+function puntaRaggio(g) {
+  g.ctrl.updateMatrixWorld();
+  const o = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld);
+  const d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld);
+  ray.set(o, d); ray.far = st.modo === 'vera' ? 200 : 4;
+  const h = ray.intersectObjects(bersagli().flatMap(maglie), false).find(x => visibileRisalendo(x.object) &&
+    !(x.object === menu.mesh && (1 - x.uv.y) * menu.ph > menu.hUsata));
+  return { o, d, h };
+}
+const _maglie = new WeakMap();           // solo le mesh (le linee dei bordi non servono al puntamento)
+function maglie(o) {
+  if (o.isMesh) return [o];
+  let l = _maglie.get(o);
+  if (!l) { l = []; o.traverse(x => { if (x.isMesh && x.geometry?.attributes?.position) l.push(x); }); _maglie.set(o, l); }
+  return l;
+}
+function visibileRisalendo(o) { for (let x = o; x; x = x.parent) if (!x.visible) return false; return true; }
+function seleziona(g, giu) {
+  g.premuto = giu;
+  if (!giu) { if (g.presa?.tipo === 'cursore') disegnaMenu(); g.presa = null; return; }
+  if (st.fase === 'allinea' && g.src && !g.src.hand && g.src.handedness === 'right') { registraAngolo(new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld)); return; }
+  const { h } = puntaRaggio(g); if (!h) return;
+  const ob = h.object;
+  if (ob === menu.mesh || ob === guida.mesh || ob === scheda.mesh) { premiPannello(ob, h.uv, g); return; }
+  if (ob === kpiMesh) { mostraScheda(h); return; }
+  const cas = A.cas;
+  if (A.st.materia === 'modellazione' && cas && risale(ob, cas.pivot)) {
+    if (!cas.su) { A.solleva(cas); vibra(); disegnaMenu(); return; }
+    g.presa = { tipo: 'oggetto', o: cas, yaw0: yawRaggio(g), rot0: cas.rot, d0: null, e0: +A.esploso.value };
+    return;
+  }
+  if (A.st.materia === 'geomatica' && A.nuvF && (ob.userData.tocca || risale(ob, A.nuvF.pivot))) {
+    if (!A.nuvF.su) { A.solleva(A.nuvF); vibra(); disegnaMenu(); return; }
+    g.presa = { tipo: 'oggetto', o: A.nuvF, yaw0: yawRaggio(g), rot0: A.nuvF.rot };
+    return;
+  }
+  if (st.modo === 'vera') teletrasporto(h.point);
+}
+const risale = (o, p) => { for (let x = o; x; x = x.parent) if (x === p) return true; return false; };
+const yawRaggio = g => { const d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld); return Math.atan2(d.x, d.z); };
+function passoIngressi() {
+  const prese = ingressi.filter(g => g.presa?.tipo === 'oggetto');
+  if (prese.length === 2 && prese[0].presa.o === A.cas) {             // due mani sulla caserma: allontanarle la esplode
+    const a = new T.Vector3().setFromMatrixPosition(prese[0].ctrl.matrixWorld), b = new T.Vector3().setFromMatrixPosition(prese[1].ctrl.matrixWorld);
+    const d = a.distanceTo(b); const p = prese[0].presa;
+    if (p.d0 == null) { p.d0 = d; p.e0 = +A.esploso.value; }
+    A.esploso.value = THREEclamp(p.e0 + (d - p.d0) / .35, 0, 1);
+  } else if (prese.length === 1) {                                     // una mano: si gira la caserma come una manopola
+    const g = prese[0], p = g.presa; p.d0 = null;
+    let dy = yawRaggio(g) - p.yaw0; if (dy > Math.PI) dy -= 2 * Math.PI; if (dy < -Math.PI) dy += 2 * Math.PI;
+    p.o.rot = p.rot0 + dy * 3;
+  }
+  for (const g of ingressi) {
+    const attivo = !!g.src && (st.fase !== 'fuori');
+    g.raggio.visible = attivo && !g.tocco; g.punto.visible = false;
+    if (!attivo) continue;
+    if (g.presa?.tipo === 'cursore') { const { h } = puntaRaggio(g); if (h && h.object === menu.mesh) trascinaCursore(g.presa, h.uv); }
+    const { o, h } = puntaRaggio(g);
+    const L = h ? h.distance : (st.modo === 'vera' ? 2 : .5);
+    g.raggio.scale.z = L;
+    if (h) { g.punto.visible = !g.tocco; g.punto.position.copy(h.point); g.punto.scale.setScalar(st.modo === 'vera' && h.distance > 3 ? h.distance / 3 : 1); }
+    const nuovo = h && (h.object === menu.mesh) ? pulsanteA(menu, h.uv) : null;
+    if (nuovo !== g.hover) { g.hover = nuovo; menu.hover = ingressi.map(x => x.hover).find(Boolean) || null; disegnaMenu(); }
+  }
+  pokeMenu();
+}
+// il dito indice destro può anche «premere» i pulsanti del menu toccandolo
+function pokeMenu() {
+  for (const g of ingressi) {
+    g.tocco = false;
+    if (!g.src?.hand || !menu.mesh.visible || g.src.handedness !== 'right') continue;
+    const j = g.mano.joints['index-finger-tip']; if (!j) continue;
+    const loc = menu.mesh.worldToLocal(j.position.clone());
+    const hm = (menu.hUsata || menu.ph) / menu.ph * menu.h, dentro = Math.abs(loc.x) < menu.w / 2 && loc.y < 0 && loc.y > -hm;
+    if (dentro && loc.z < .03) g.tocco = true;
+    if (dentro && loc.z < .008 && !g.poke) {
+      g.poke = true; const uv = new T.Vector2(loc.x / menu.w + .5, loc.y / menu.h + 1);
+      premiPannello(menu.mesh, uv, g, true);
+    } else if (!dentro || loc.z > .02) { if (g.poke && g.presa?.tipo === 'cursore') { g.presa = null; disegnaMenu(); } g.poke = false; }
+    if (g.poke && g.presa?.tipo === 'cursore') trascinaCursore(g.presa, new T.Vector2(loc.x / menu.w + .5, loc.y / menu.h + 1));
+  }
+}
+function vibra() { for (const g of ingressi) g.src?.gamepad?.hapticActuators?.[0]?.pulse?.(.4, 40); }
+
+// ------------------------------------------------------------------ pannelli disegnati su canvas
+function creaPannello(pw, ph, larghezza) {
+  const c = document.createElement('canvas'); c.width = pw * 2; c.height = ph * 2;
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
+  const w = larghezza, h = larghezza * ph / pw;
+  const mesh = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, toneMapped: false }));
+  mesh.renderOrder = 996;
+  return { c, ctx: c.getContext('2d'), tex, mesh, w, h, pw, ph, zone: [], hover: null };
+}
+function fondo(P, raggio = 26, h = P.ph) {
+  const x = P.ctx; x.setTransform(2, 0, 0, 2, 0, 0);
+  if (h === P.ph) { x.clearRect(0, 0, P.pw, P.ph); P.zone = []; }
+  x.fillStyle = 'rgba(12,16,22,.86)'; rett(x, 0, 0, P.pw, h, raggio); x.fill();
+  x.strokeStyle = 'rgba(255,255,255,.14)'; x.lineWidth = 1.5; rett(x, .75, .75, P.pw - 1.5, h - 1.5, raggio); x.stroke();
+  P.hUsata = h;
+}
+function fondoDietro(P, h, raggio = 30) {         // il fondo si disegna alla fine, alto quanto il contenuto
+  const x = P.ctx; x.save(); x.globalCompositeOperation = 'destination-over'; fondo(P, raggio, Math.min(P.ph, h)); x.restore();
+}
+function rett(x, a, b, w, h, r) { x.beginPath(); x.moveTo(a + r, b); x.arcTo(a + w, b, a + w, b + h, r); x.arcTo(a + w, b + h, a, b + h, r); x.arcTo(a, b + h, a, b, r); x.arcTo(a, b, a + w, b, r); x.closePath(); }
+function testo(P, t, a, b, px, colore = '#e8edf2', peso = 500, allinea = 'left') { const x = P.ctx; x.font = `${peso} ${px}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = colore; x.textAlign = allinea; x.textBaseline = 'middle'; x.fillText(t, a, b); }
+function testoA(P, t, a, b, larg, px, colore = '#c9d3dc') {     // testo a capo
+  const x = P.ctx; x.font = `400 ${px}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = colore; x.textAlign = 'left'; x.textBaseline = 'top';
+  let riga = '', y = b;
+  for (const p of t.split(' ')) { const prova = riga ? riga + ' ' + p : p; if (x.measureText(prova).width > larg && riga) { x.fillText(riga, a, y); y += px * 1.35; riga = p; } else riga = prova; }
+  if (riga) x.fillText(riga, a, y); return y + px * 1.35;
+}
+function bottone(P, id, t, a, b, w, h, { on = false, colore = null, piccolo = false } = {}) {
+  const x = P.ctx, hov = P.hover === id;
+  x.fillStyle = on ? (colore || '#5ee7ff') : hov ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.07)';
+  rett(x, a, b, w, h, h / 2.6); x.fill();
+  if (hov && !on) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, b + 1, w - 2, h - 2, h / 2.6); x.stroke(); }
+  testo(P, t, a + w / 2, b + h / 2 + 1, piccolo ? 17 : 20, on ? '#071016' : '#e8edf2', 600, 'center');
+  P.zone.push({ id, a, b, w, h });
+}
+function cursore(P, id, t, val, a, b, w) {
+  const x = P.ctx;
+  testo(P, t, a, b, 18, '#9aa7b4', 500);
+  const y = b + 30;
+  x.fillStyle = 'rgba(255,255,255,.12)'; rett(x, a, y - 4, w, 8, 4); x.fill();
+  x.fillStyle = '#5ee7ff'; rett(x, a, y - 4, Math.max(8, w * val), 8, 4); x.fill();
+  x.beginPath(); x.arc(a + w * val, y, 13, 0, Math.PI * 2); x.fillStyle = '#e8f9ff'; x.fill();
+  P.zone.push({ id, a, b: y - 22, w, h: 44, cursore: true });
+}
+function pulsanteA(P, uv) {
+  if (!uv) return null;
+  const px = uv.x * P.pw, py = (1 - uv.y) * P.ph;
+  const z = P.zone.find(z => px >= z.a && px <= z.a + z.w && py >= z.b && py <= z.b + z.h);
+  return z ? z.id : null;
+}
+function zonaA(P, uv) { const px = uv.x * P.pw, py = (1 - uv.y) * P.ph; return P.zone.find(z => px >= z.a && px <= z.a + z.w && py >= z.b && py <= z.b + z.h); }
+
+// ------------------------------------------------------------------ menu (sul palmo sinistro o sul controller sinistro)
+const MAT = { geomatica: '#14b8a6', modellazione: '#ec4899', informatica: '#8b5cf6' };
+function creaMenu() { const P = creaPannello(640, 560, .23); P.mesh.visible = false; scene.add(P.mesh); P.vis = 0; P.mesh.geometry.translate(0, -P.h / 2, 0); return P; }
+function disegnaMenu() {
+  const P = menu, x = P.ctx; x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, P.pw, P.ph); P.zone = [];
+  const m = A.st.materia;
+  testo(P, 'COMALA', 28, 34, 22, '#e8edf2', 600);
+  testo(P, st.modo === 'vera' ? 'facciata area 2 · scala 1:1' : 'plastico 1:1000', 128, 35, 16, '#9aa7b4');
+  bottone(P, 'pag-imp', st.pagina === 'imp' ? 'Chiudi' : 'Opzioni', 510, 16, 104, 38, { on: st.pagina === 'imp', piccolo: true });
+  if (st.pagina === 'imp') { fondoDietro(P, disegnaOpzioni(P)); P.tex.needsUpdate = true; return; }
+  ['geomatica', 'modellazione', 'informatica'].forEach((k, i) => bottone(P, 'mat-' + k, k[0].toUpperCase() + k.slice(1), 24 + i * 200, 72, 188, 50, { on: m === k, colore: MAT[k] }));
+  let y = 146;
+  if (m === 'modellazione') {
+    const cas = A.cas, su = cas?.su && !cas.ricompatta;
+    bottone(P, 'solleva', su ? 'Rimetti la caserma' : 'Solleva la caserma', 24, y, 288, 50, { on: su });
+    bottone(P, 'vera', st.modo === 'vera' ? 'Torna al plastico' : 'Facciata 1:1', 328, y, 288, 50, { on: st.modo === 'vera' });
+    y += 66;
+    if (su) { cursore(P, 'esploso', 'Esploso  ·  oppure allontana le mani sulla caserma', +A.esploso.value, 40, y, 560); y += 74; }
+    x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(28, y + 2, 584, 1.5);
+    testo(P, 'KPI sulle masse', 28, y + 22, 18, '#9aa7b4');
+    if (st.kpi && kpiDati) testo(P, kpiDati.nomi[st.kpi], 612, y + 22, 17, '#e8edf2', 600, 'right');
+    y += 40;
+    [['', 'Nessuno'], ['K01', 'K01'], ['K02', 'K02'], ['K03', 'K03'], ['K04', 'K04']].forEach(([k, t], i) =>
+      bottone(P, 'kpi-' + (k || 'no'), t, 24 + i * 120, y, 110, 44, { on: (st.kpi || '') === k, piccolo: true }));
+    y += 56;
+    if (st.kpi && kpiDati) {                    // legenda delle classi: cinque tasselli con il nome dentro
+      kpiDati.classi.forEach((c, i) => { x.fillStyle = '#' + c.rgb; rett(x, 24 + i * 120, y, 110, 26, 8); x.fill();
+        testo(P, c.nome, 24 + i * 120 + 55, y + 14, 14, '#14181d', 600, 'center'); });
+      y += 40;
+    }
+    x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(28, y + 2, 584, 1.5); y += 14;
+    ['strade', 'alberi', 'traffico'].forEach((k, i) => bottone(P, 'vis-' + k, k[0].toUpperCase() + k.slice(1), 24 + i * 200, y, 188, 42, { on: A.st[k], piccolo: true }));
+    y += 66;
+  } else if (m === 'geomatica') {
+    const n = A.nuvF, su = n?.su && !n.ricompatta;
+    bottone(P, 'solleva', su ? 'Rimetti caserma e nuvola' : 'Solleva caserma e nuvola', 24, y, 380, 50, { on: su });
+    bottone(P, 'vis-aerea', 'Nuvola aerea', 420, y, 196, 50, { on: A.st.aerea });
+    y += 70;
+    bottone(P, 'vera', st.modo === 'vera' ? 'Torna al plastico' : 'Facciata 1:1 con la nuvola', 24, y, 592, 50, { on: st.modo === 'vera' });
+    y += 70;
+    y = testoA(P, 'La nuvola della facciata dell’area 2 si vede sollevando la caserma, oppure a grandezza naturale nella vista 1:1.', 28, y, 580, 17) + 18;
+  } else {
+    y = testoA(P, 'Informatica · Lab 3: qui arriverà l’applicazione che svilupperemo nel laboratorio. Per ora puoi passare a Geomatica o Modellazione.', 28, y + 6, 580, 19) + 18;
+  }
+  fondoDietro(P, y);
+  P.tex.needsUpdate = true;
+}
+function disegnaOpzioni(P) {
+  let y = 80;
+  testo(P, 'Sole su Torino (ombre)', 28, y, 18, '#9aa7b4'); y += 24;
+  [['Inverno', 0], ['Primavera', 1], ['Estate', 2]].forEach(([t, k], i) => bottone(P, 'sta-' + k, t, 24 + i * 200, y, 188, 44, { on: st.stagione === k, piccolo: true }));
+  y += 62;
+  cursore(P, 'ora', `Ora solare  ${Math.floor(st.ora)}:${String(Math.round((st.ora % 1) * 60)).padStart(2, '0')}`, (st.ora - 7) / 12, 40, y, 560);
+  y += 80;
+  bottone(P, 'ombre', st.ombre ? 'Ombre accese' : 'Ombre spente', 24, y, 288, 46, { on: st.ombre, piccolo: true });
+  bottone(P, 'virtuale', 'Plastico virtuale', 328, y, 288, 46, { on: st.virtuale, piccolo: true });
+  y += 62;
+  bottone(P, 'riallinea', 'Allinea di nuovo al plastico', 24, y, 400, 46, { piccolo: true });
+  bottone(P, 'esci', 'Esci', 440, y, 176, 46, { piccolo: true });
+  y += 62;
+  return testoA(P, 'Il modello resta agganciato al plastico anche alle prossime aperture: «Allinea di nuovo» solo se il plastico è stato spostato.', 28, y, 580, 15, '#8593a0') + 16;
+}
+function trascinaCursore(presa, uv) {
+  const z = presa.zona, px = uv.x * menu.pw, v = THREEclamp((px - z.a) / z.w, 0, 1);
+  if (z.id === 'esploso') A.esploso.value = v;
+  if (z.id === 'ora') { st.ora = 7 + Math.round(v * 12 * 4) / 4; aggiornaSole(); }
+  disegnaMenu();
+}
+function premiPannello(mesh, uv, g, poke = false) {
+  if (mesh === guida.mesh) { const id = pulsanteA(guida, uv); if (id) azioneGuida(id); return; }
+  if (mesh === scheda.mesh) { scheda.mesh.visible = false; return; }
+  const z = zonaA(menu, uv); if (!z) return;
+  vibra();
+  if (z.cursore) { g.presa = { tipo: 'cursore', zona: z }; trascinaCursore(g.presa, uv); return; }
+  const id = z.id;
+  if (id === 'pag-imp') st.pagina = st.pagina === 'imp' ? 'materia' : 'imp';
+  else if (id.startsWith('mat-')) { if (st.modo === 'vera' && id !== 'mat-modellazione' && id !== 'mat-geomatica') vaiVera(false); A.impostaMateria(id.slice(4)); colora(); }
+  else if (id === 'solleva') { const o = A.st.materia === 'modellazione' ? A.cas : A.nuvF; if (o) { if (st.modo === 'vera') vaiVera(false); o.su ? A.abbassa(o) : A.solleva(o); } }
+  else if (id === 'vera') vaiVera(st.modo !== 'vera');
+  else if (id.startsWith('kpi-')) { st.kpi = id === 'kpi-no' ? null : id.slice(4); mostraKpi(); }
+  else if (id.startsWith('vis-')) { const k = id.slice(4); A.st[k] = !A.st[k]; visibilita(k); }
+  else if (id.startsWith('sta-')) { st.stagione = +id.slice(4); aggiornaSole(); }
+  else if (id === 'ombre') { st.ombre = !st.ombre; aggiornaSole(); catcher.visible = st.ombre && st.modo === 'plastico' && !st.virtuale; }
+  else if (id === 'virtuale') { st.virtuale = !st.virtuale; mostraPlasticoVirtuale(st.virtuale); }
+  else if (id === 'riallinea') { if (st.modo === 'vera') vaiVera(false); st.pagina = 'materia'; scrivi('comala-ancora', ''); iniziaAllineamento(); }
+  else if (id === 'esci') { sessione?.end(); }
+  disegnaMenu();
+}
+function visibilita(k) {
+  const o = k === 'aerea' ? A.parti.geomatica.getObjectByName('aerea') : k === 'strade' ? A.mondo.getObjectByName('strade') : A.parti.modellazione.getObjectByName(k);
+  if (o) o.visible = A.st[k];
+}
+const altezzaMenu = () => (menu.hUsata || menu.ph) / menu.ph * menu.h;
+// il menu compare quando il palmo sinistro guarda verso di sé (mano) o sopra il controller sinistro
+function passoMenu(dt) {
+  if (st.fase !== 'pronto') { menu.mesh.visible = false; return; }
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  let pos = null;
+  for (const g of ingressi) {
+    if (g.src?.handedness !== 'left') continue;
+    if (g.src.hand) {
+      const w = g.mano.joints['wrist'], mm = g.mano.joints['middle-finger-metacarpal'];
+      if (!w || !mm) continue;
+      const palmo = new T.Vector3(0, -1, 0).applyQuaternion(w.quaternion);
+      const verso = testa.clone().sub(w.position).normalize();
+      const aperto = palmo.dot(verso);
+      if (aperto > (menu.vis > .5 ? .35 : .55)) pos = mm.position.clone().addScaledVector(palmo, .03).add(new T.Vector3(0, altezzaMenu() + .05, 0));
+    } else {
+      pos = new T.Vector3().setFromMatrixPosition(g.grip.matrixWorld).add(new T.Vector3(0, altezzaMenu() + .08, 0));
+    }
+  }
+  menu.vis = THREEclamp(menu.vis + (pos ? dt : -dt) * 6, 0, 1);
+  if (pos) { menu.mesh.position.lerp(pos, menu.mesh.visible ? .5 : 1); menu.mesh.lookAt(testa); }
+  menu.mesh.visible = menu.vis > 0;
+  menu.mesh.material.opacity = menu.vis;
+  menu.mesh.scale.setScalar(.85 + .15 * menu.vis);
+}
+
+// ------------------------------------------------------------------ guida (allineamento) e avvisi
+function davanti(P, dist, giu) {
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  const f = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); f.y = 0; f.normalize();
+  P.mesh.position.copy(testa).addScaledVector(f, dist); P.mesh.position.y -= giu; P.mesh.lookAt(testa);
+}
+// il pannello resta dov'è finché è nel campo visivo; se la testa gira molto lo riporta piano davanti
+function segui(P, dist, giu, dt) {
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  if (testa.lengthSq() < 1e-6) return;                               // prima posa della testa non ancora arrivata
+  const f = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); f.y = 0; f.normalize();
+  const voluto = testa.clone().addScaledVector(f, dist); voluto.y -= giu;
+  const v = P.mesh.position.clone().sub(testa); v.y = 0;
+  if (!P.posata || v.normalize().dot(f) < Math.cos(40 * Math.PI / 180) || P.mesh.position.distanceTo(voluto) > .6) { P.insegue = true; }
+  if (P.insegue) {
+    if (!P.posata) P.mesh.position.copy(voluto); else P.mesh.position.lerp(voluto, 1 - Math.exp(-dt * 4));
+    if (P.mesh.position.distanceTo(voluto) < .02) P.insegue = false;
+    P.posata = true;
+  }
+  P.mesh.lookAt(testa);
+}
+function mostraGuida(tipo, nota = '') {
+  const P = guida; fondo(P, 34); guida.tipo = tipo;
+  const titolo = { angolo1: 'Aggancia il modello al plastico · 1 di 2', angolo2: 'Aggancia il modello al plastico · 2 di 2', controllo: 'Il modello coincide con il plastico?', ripresa: 'Modello già agganciato' }[tipo];
+  testo(P, titolo, 36, 48, 30, '#e8edf2', 600);
+  const corpo = {
+    angolo1: 'Con la punta dell’indice destro tocca l’angolo del plastico vicino al marker 1 (in basso a sinistra, pezzo A1) e tieni fermo il dito finché il cerchio si chiude. Con il controller: appoggia la punta sull’angolo e premi il grilletto.',
+    angolo2: 'Ora tocca allo stesso modo l’angolo vicino al marker 2 (in basso a destra, pezzo B1).',
+    controllo: 'Il plastico virtuale bianco deve coprire quello stampato. Se è spostato, rifai l’aggancio toccando gli angoli con più precisione.',
+    ripresa: 'Ho ritrovato la posizione salvata nel visore. Se il plastico non è stato spostato, puoi iniziare.' }[tipo];
+  let y = testoA(P, corpo, 36, 92, 828, 24);
+  if (nota) y = testoA(P, nota, 36, y + 6, 828, 22, '#fbbf24');
+  if (tipo === 'controllo' || tipo === 'ripresa') { bottone(P, 'ok', 'Va bene, inizia', 36, 300, 400, 58, { on: true }); bottone(P, 'rifai', 'Rifai l’aggancio', 456, 300, 400, 58); }
+  else bottone(P, 'rifai', 'Ricomincia', 656, 300, 200, 54, { piccolo: true });
+  P.tex.needsUpdate = true; P.mesh.visible = true; guida.posata = false;
+}
+function azioneGuida(id) {
+  vibra();
+  if (id === 'ok') { if (guida.tipo === 'ripresa') { A.mondo.visible = true; } conferma(); }
+  if (id === 'rifai') { scrivi('comala-ancora', ''); iniziaAllineamento(); }
+}
+let tAvviso = 0;
+function avviso(t) {
+  const P = avvisoP; fondo(P, 60); testo(P, t, P.pw / 2, P.ph / 2, 26, '#e8edf2', 500, 'center');
+  P.tex.needsUpdate = true; P.mesh.visible = true; tAvviso = 3.2; davanti(P, .7, .28);
+}
+
+// ------------------------------------------------------------------ plastico virtuale / maschera
+function mostraPlasticoVirtuale(v) {
+  A.plasticoVirtuale(v || st.modo === 'vera');
+  catcher.visible = st.ombre && !v && st.modo === 'plastico';
+}
+
+// ------------------------------------------------------------------ KPI sulle masse
+async function caricaKpi() {
+  if (kpiDati) return;
+  kpiDati = await (await fetch(A.dato('kpi.json'))).json();
+  const geos = [];
+  kpiDati.masse.forEach((m, i) => {
+    for (const r of m.anelli) {
+      const sh = new T.Shape(r.map(([x, y]) => new T.Vector2(x, y)));
+      const g = new T.ExtrudeGeometry(sh, { depth: m.h - A.S.base + .1, bevelEnabled: false });
+      g.rotateX(-Math.PI / 2); g.translate(0, A.S.base, 0);
+      const gi = g.index ? g.toNonIndexed() : g; gi.deleteAttribute('uv');
+      gi.setAttribute('massa', new T.Float32BufferAttribute(new Array(gi.attributes.position.count).fill(i), 1));
+      geos.push(gi);
+    }
+  });
+  const g = A.unisci(geos); g.setAttribute('color', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
+  kpiMesh = new T.Mesh(g, new T.MeshStandardMaterial({ vertexColors: true, roughness: .75, transparent: true, opacity: .92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+  kpiMesh.name = 'kpi'; kpiMesh.castShadow = true; kpiMesh.visible = false;
+  A.parti.modellazione.add(kpiMesh);
+}
+async function mostraKpi() {
+  if (!st.kpi) { if (kpiMesh) kpiMesh.visible = false; scheda.mesh.visible = false; return; }
+  await caricaKpi(); colora(); kpiMesh.visible = true;
+}
+function classeDi(v) { let c = kpiDati.classi[0]; for (const k of kpiDati.classi) if (v >= k.da) c = k; return c; }
+function colora() {
+  if (!kpiMesh || !st.kpi) return;
+  const ms = kpiMesh.geometry.attributes.massa.array, col = kpiMesh.geometry.attributes.color, c = new T.Color();
+  for (let i = 0; i < ms.length; i++) {
+    const m = kpiDati.masse[ms[i]], v = m.kpi[st.kpi];
+    if (v) c.set('#' + classeDi(v[0]).rgb).convertSRGBToLinear(); else c.setRGB(.6, .6, .6);
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+  col.needsUpdate = true;
+}
+function mostraScheda(h) {
+  const i = kpiMesh.geometry.attributes.massa.array[h.face.a], m = kpiDati.masse[i];
+  const P = scheda; fondo(P, 28);
+  const nome = /^\d+$/.test(m.n) ? 'Edificio ' + m.n : m.n;
+  testo(P, nome, 30, 40, 26, '#e8edf2', 600);
+  let y = 86;
+  for (const k of ['K01', 'K02', 'K03', 'K04']) {
+    const v = m.kpi[k]; const on = k === st.kpi;
+    testo(P, k + '  ' + kpiDati.nomi[k], 30, y, on ? 19 : 17, on ? '#e8edf2' : '#9aa7b4', on ? 600 : 500);
+    if (v) { const c = classeDi(v[0]); const x = P.ctx; x.fillStyle = '#' + c.rgb; rett(x, 400, y - 11, 120 * v[0] + 4, 22, 6); x.fill();
+      testo(P, v[0].toFixed(2).replace('.', ',') + '  ' + v[1], 590, y, 17, '#e8edf2', 600, 'right'); }
+    y += 50;
+  }
+  P.tex.needsUpdate = true; P.mesh.visible = true;
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  P.mesh.position.copy(h.point).add(new T.Vector3(0, .09, 0)); P.mesh.lookAt(testa);
+}
+
+// ------------------------------------------------------------------ vista 1:1 davanti alla facciata dell'area 2
+function centro1a1() { const f = A.S.facciata; return new T.Vector3(f.p[0], A.S.base, -f.p[1]); }
+async function vaiVera(on) {
+  if (on === (st.modo === 'vera')) return;
+  await dissolvenza(async () => {
+    const { mondo, S } = A;
+    A.sollevabili.forEach(o => { o.su = false; o.k = 0; o.ricompatta = null; });
+    A.esploso.value = 0; scheda.mesh.visible = false;
+    if (on) {
+      st.modo = 'vera';
+      const f = S.facciata, cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+      const fw = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); fw.y = 0; fw.normalize();
+      // punto di vista: 9 m davanti alla facciata (tra i dehors e la recinzione del campo), guardando la facciata
+      const sx = f.p[0] + f.n[0] * 9, sy = f.p[1] + f.n[1] * 9;
+      const verso = new T.Vector3(-f.n[0], 0, f.n[1]);               // dal punto di vista verso la facciata (coordinate three)
+      const th = Math.atan2(-fw.z, fw.x) - Math.atan2(-verso.z, verso.x);
+      vera.position.set(testa.x, 0, testa.z); vera.rotation.set(0, th, 0);
+      vera.add(mondo); mondo.scale.setScalar(1); mondo.position.set(-sx, -S.base, sy);
+      cielo.visible = true; scene.fog = new T.Fog(0xdde3e8, 120, 900);
+    } else {
+      st.modo = 'plastico';
+      ancora.g.add(mondo); mondo.scale.setScalar(.001); mondo.position.set(0, 0, 0);
+      cielo.visible = false; scene.fog = null;
+    }
+    if (kpiMesh) kpiMesh.visible = !on && !!st.kpi;
+    mostraPlasticoVirtuale(st.virtuale); aggiornaSole(); A.dimPunti();
+  });
+  disegnaMenu();
+}
+function teletrasporto(p) {                 // nella vista 1:1: si indica il terreno e si pizzica per spostarsi lì
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  dissolvenza(async () => { vera.position.x += testa.x - p.x; vera.position.z += testa.z - p.z; }, .18);
+}
+let fade = null;
+function dissolvenza(fn, dur = .3) {
+  return new Promise(ok => { fade = { t: 0, dur, fn, ok, fatto: false }; });
+}
+function passoDissolvenza(dt) {
+  const cam = renderer.xr.getCamera(); buio.position.setFromMatrixPosition(cam.matrixWorld);
+  if (!fade) { buio.material.opacity = 0; buio.visible = false; return; }
+  buio.visible = true; fade.t += dt;
+  const a = fade.t / fade.dur;
+  if (a >= 1 && !fade.fatto) { fade.fatto = true; Promise.resolve(fade.fn()).then(() => { fade.t2 = 0; }); }
+  if (!fade.fatto) buio.material.opacity = Math.min(1, a);
+  else if (fade.t2 != null) { fade.t2 += dt; buio.material.opacity = Math.max(0, 1 - fade.t2 / fade.dur); if (fade.t2 >= fade.dur) { const ok = fade.ok; fade = null; ok(); } }
+}
+
+// ------------------------------------------------------------------ fotogramma
+let tPrec = 0;
+function fotogramma(t, frame) {
+  const dt = Math.min(.1, tPrec ? (t - tPrec) / 1000 : .016); tPrec = t;
+  try {
+    if (frame && st.fase !== 'carico' && st.fase !== 'fuori') {
+      if (ancora.chiesta) creaAncora(frame);
+      if (ancora.xr && frame.trackedAnchors?.has(ancora.xr)) {
+        const p = frame.getPose(ancora.xr.anchorSpace, rif);
+        if (p) { ancora.g.matrix.fromArray(p.transform.matrix); ancora.g.matrixWorldNeedsUpdate = true;
+          if (st.fase === 'ripresa' && !A.mondo.visible) { A.mondo.visible = true; mostraPlasticoVirtuale(true); } }
+      }
+      if (st.fase === 'allinea') passoAllineamento(dt);
+      if (guida.mesh.visible) segui(guida, .75, .12, dt);
+      if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
+      passoIngressi(); passoMenu(dt); passoDissolvenza(dt);
+      if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; }
+      if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
+      A.passo(dt);
+    }
+  } catch (e) {
+    if (!fotogramma.errore) { fotogramma.errore = true; avviso('Errore: ' + e.message); console.error(e); }
+  }
+  renderer.render(scene, camera);
+}
+
+// ------------------------------------------------------------------ memoria del visore
+function leggi(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+function scrivi(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
+
+// per le prove con l'emulatore (nessun effetto sul visore)
+export const prova = { st, ancora, ingressi, al, registraAngolo, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
+  get menu() { return menu; }, get guida() { return guida; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };
