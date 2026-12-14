@@ -1198,8 +1198,11 @@ const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ing
 function avviaAnteprima() {
   st.modo = 'anteprima';
   $('#intro').hidden = true; $('#hud').hidden = false; $('#stato').classList.add('ok');
-  renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  // risoluzione limitata a circa 4 milioni di pixel: su iPad grandi Safari ha poca memoria per la grafica
+  const dpr = Math.min(devicePixelRatio, 2, Math.sqrt(4e6 / (innerWidth * innerHeight)));
+  renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(dpr);
   renderer.setSize(innerWidth, innerHeight); $('#ar').append(renderer.domElement);
+  renderer.domElement.addEventListener('webglcontextlost', () => setTimeout(() => { throw new Error('Grafica 3D persa (memoria del browser): ricarica la pagina'); }));
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
   scene = new THREE.Scene();
@@ -1261,7 +1264,11 @@ document.querySelectorAll('#materie button').forEach(b => b.onclick = () => impo
 const pronto = carica().catch(e => { $('#carica').textContent = 'Errore nel caricamento: ' + e.message; throw e; });
 $('#avvia').onclick = async () => { permessoMovimento(); await pronto; impostaMateria(st.materia);
   avviaAR().catch(e => { $('#stato span').textContent = 'Fotocamera non disponibile: ' + e.message; }); };
-$('#anteprima').onclick = async () => { await pronto; impostaMateria(st.materia); avviaAnteprima(); };
+$('#anteprima').onclick = async () => {
+  $('#carica').textContent = 'Carico il modello…';
+  try { await pronto; impostaMateria(st.materia); avviaAnteprima(); }
+  catch (e) { $('#carica').textContent = 'Errore: ' + e.message; throw e; }
+};
 // link diretto per materia (un QR per ogni docente): …/#geomatica, #modellazione, #informatica
 const daLink = location.hash.slice(1).split('-');
 if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
