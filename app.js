@@ -671,17 +671,23 @@ function suggerisci() {
 }
 
 // ------------------------------------------------------------------ sollevamento, rotazione, esploso
-function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.fascio.visible = true;
+function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.ricompatta = null; o.fascio.visible = true;
   $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0;
   if (o === cas) bordiVisibili(true); $('#pannello').hidden = false; $('#riga-esploso').hidden = o !== cas; aggiornaAzione(); }
-function abbassa(o) { o.su = false; $('#pannello').hidden = true; $('#esploso').value = 0; aggiornaAzione(); }
+function abbassa(o) {
+  $('#pannello').hidden = true;
+  // caserma esplosa: prima i piani si ricompattano (1,2 s), poi scende sul plastico
+  const esp = +$('#esploso').value;
+  if (o === cas && o.su && esp > .01) { o.ricompatta = { da: esp, t: 0 }; aggiornaAzione(); return; }
+  o.su = false; o.ricompatta = null; $('#esploso').value = 0; aggiornaAzione();
+}
 $('#ruota').oninput = e => { const o = attivo(); if (o) { o.rot = +e.target.value * Math.PI / 180; o.vel = 0; } };
 $('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value; };
 // pulsante «Solleva …» tra le opzioni, così non serve centrare il tocco sull'oggetto
 function aggiornaAzione() {
   const b = $('#opzioni [data-k=azione]'); if (!b) return;
   const o = st.materia === 'modellazione' ? cas : nuvF;
-  b.textContent = (o?.su ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'la caserma con la nuvola della facciata');
+  b.textContent = (o?.su && !o.ricompatta ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'la caserma con la nuvola della facciata');
 }
 function chipAzione() {
   const op = $('#opzioni'); if (op.querySelector('[data-k=azione]')) return;
@@ -692,8 +698,13 @@ function chipAzione() {
 $('#giu').onclick = () => sollevabili.forEach(o => o.su && abbassa(o));
 const _dx = new THREE.Vector3(), _qm = new THREE.Quaternion(), _qy = new THREE.Quaternion();
 function animaSollevabili(dt) {
-  const esp = +$('#esploso').value;
   for (const o of sollevabili) {
+    if (o.ricompatta) {                    // l'esploso si richiude piano, poi la caserma torna sul plastico
+      const r = o.ricompatta; r.t = Math.min(1, r.t + dt / 1.2);
+      $('#esploso').value = r.da * (1 - ease(r.t));
+      if (r.t >= 1) { o.ricompatta = null; o.su = false; $('#esploso').value = 0; aggiornaAzione(); }
+    }
+    const esp = +$('#esploso').value;
     o.k = THREE.MathUtils.clamp(o.k + (o.su ? dt : -dt) / 1.1, 0, 1);
     const e = ease(o.k);
     o.pivot.position.y = e * o.alza;
