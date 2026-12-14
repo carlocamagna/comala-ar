@@ -689,7 +689,8 @@ $('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value;
 function aggiornaAzione() {
   const b = $('#opzioni [data-k=azione]'); if (!b) return;
   const o = st.materia === 'modellazione' ? cas : nuvF;
-  b.textContent = (o?.su && !o.ricompatta ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'la caserma con la nuvola della facciata');
+  b.classList.toggle('giu', !!(o?.su && !o.ricompatta));
+  b.textContent = (o?.su && !o.ricompatta ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'caserma e nuvola');
   // con l'oggetto sollevato compare «Isola …»: la vista a pagina intera solo dell'oggetto
   let i = $('#opzioni [data-k=isola]');
   if (o?.su && !o.ricompatta) {
@@ -1236,7 +1237,7 @@ function mostraGesti() {             // promemoria dei gesti, sparisce da solo o
 }
 // menu di destra riducibile (richiesta dell'utente, 14/12): la scelta resta salvata nel dispositivo
 function riduciMenu(r) {
-  $('#opzioni').classList.toggle('ridotto', r); $('#riduci').textContent = r ? 'Menu ▾' : 'Menu ▴';
+  $('#opzioni').classList.toggle('ridotto', r); $('#riduci').classList.toggle('chiuso', r);
   $('#riduci').setAttribute('aria-label', r ? 'Apri il menu' : 'Riduci il menu');
   try { localStorage.setItem('comala-menu-ridotto', r ? '1' : ''); } catch (e) {}
 }

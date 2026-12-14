@@ -7,7 +7,7 @@
 <title>COMALA in realtà aumentata</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
-<link rel="stylesheet" href="stile.css?v=20261215a">
+<link rel="stylesheet" href="stile.css?v=20261215f">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -52,7 +52,7 @@
     <div class="riga" id="riga-esploso"><button id="riduci-esploso" type="button" aria-label="Riduci la barra Esploso">Esploso ◂</button><input id="esploso" type="range" min="0" max="1" step="0.01" value="0" aria-label="Esploso"></div>
     <button id="giu" class="secondario" hidden>Rimetti sul plastico</button>
   </div>
-  <button id="riduci" aria-label="Riduci il menu" title="Riduci il menu">Menu ▴</button>
+  <button id="riduci" aria-label="Riduci il menu" title="Riduci il menu">Menu</button>
   <div id="opzioni"></div>
   <div id="allinea" hidden>
     <p>Di solito si allinea da solo. Se serve: fai combaciare gli spigoli ciano con gli edifici stampati</p>
@@ -73,6 +73,19 @@
 </div>
 
 <script>
+// orientamento del dispositivo: orizzontale o verticale (sposta i menu, vedi stile.css «menu v2»)
+(function () {
+  function orienta() {
+    var t = (screen.orientation && screen.orientation.type) || '';
+    var o = t ? (t.indexOf('landscape') === 0 ? 'orizzontale' : 'verticale') : (innerWidth >= innerHeight ? 'orizzontale' : 'verticale');
+    if (innerWidth >= innerHeight * 1.15) o = 'orizzontale'; else if (innerHeight >= innerWidth * 1.15) o = 'verticale';   // finestra divisa o finta
+    document.documentElement.dataset.orient = o;
+  }
+  orienta(); addEventListener('resize', orienta); addEventListener('orientationchange', function () { setTimeout(orienta, 120); });
+  if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', orienta);
+})();
+</script>
+<script>
 // errori mostrati sullo schermo (per le prove su iPad e telefono, dove la console non si vede)
 (function () {
   function mostra(t) {
@@ -86,6 +99,6 @@
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason || {}; mostra((r.message || String(r)) + (r.stack ? '\n' + String(r.stack).split('\n').slice(0, 3).join('\n') : '')); });
 })();
 </script>
-<script type="module" src="app.js?v=20261215a"></script>
+<script type="module" src="app.js?v=20261215d"></script>
 </body>
 </html>
