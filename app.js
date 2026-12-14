@@ -721,7 +721,7 @@ function barraTempo(on) {
     document.body.append(b);
     b.querySelector('.play').onclick = () => INF && INF.suona();
     b.querySelector('input').oninput = e => { if (INF) { INF.vai(+e.target.value); INF.aggiorna(0, true); } };
-    b.querySelector('.sel').onclick = e => { const su = INF?.toccabili().find(o => o.su); if (su) { abbassa(su); chipSolleva(); return; } const l = b.querySelector('.scelta'); l.hidden = !l.hidden; e.currentTarget.classList.remove('nuovo'); chipSolleva(); };
+    b.querySelector('.sel').onclick = e => { if (inVicino()) { lasciaVicino(); return; } const l = b.querySelector('.scelta'); l.hidden = !l.hidden; e.currentTarget.classList.remove('nuovo'); chipSolleva(); };
   }
   if (b) b.hidden = !on || st.modo === 'visore';     // nel visore i comandi sono nel menu sulla mano
 }
@@ -757,8 +757,45 @@ function chipSolleva() {
   const ed = I.edifici.map(E => { const { v, colore } = I.livelloEdificio(E); return voce(E.o, E.e.nome.replace('Centro Culturale ', ''), `${v} persone`, 'ed', colore); });
   const co = I.colonnine.map(C => { const p = I.statoParole(C); return voce(C.o, C.c.codice.slice(-3) + ' · ' + I.nomeBreve(C), `${p.parola} ${p.n}/${p.N}`, 'co', p.colore); });
   l.innerHTML = `<p>Tocca per sollevarlo e guardarlo da vicino</p><span>Edifici</span>${ed.join('')}<span>Colonnine di ricarica</span>${co.join('')}`;
-  l.querySelectorAll('button').forEach(b => b.onclick = () => { const o = tocc[+b.dataset.i]; o.su ? abbassa(o) : solleva(o); l.hidden = true; chipSolleva(); });
+  l.querySelectorAll('button').forEach(b => b.onclick = () => { const o = tocc[+b.dataset.i]; o.su ? lasciaVicino() : vediDaVicino(o); l.hidden = true; chipSolleva(); });
 }
+// ------------------------------------------------------------------ Informatica: «vedi da vicino» (15/12)
+// Edificio o colonnina: si solleva (gli altri si nascondono) e in anteprima la camera lo inquadra da vicino, dall'alto
+// a circa 40°; «Rimetti giù» lo riabbassa e riporta la vista dov'era. In AR lo si guarda muovendo il telefono.
+const vic = { salva: null, segui: false, seguiT: 0 };
+const inVicino = () => !!INF?.toccabili().find(o => o.su);
+function vediDaVicino(o) {
+  if (!INF) return;
+  solleva(o);
+  if (st.modo === 'anteprima') { vic.salva ??= { p: camera.position.clone(), t: controls.target.clone() }; vic.segui = o; vic.seguiT = 0; }
+  chipSolleva();
+}
+function lasciaVicino() {
+  const su = INF?.toccabili().find(o => o.su);
+  if (su) { abbassa(su); if (st.modo === 'anteprima' && vic.salva) { vic.segui = false; voloCamera(vic.salva.p, vic.salva.t, 1.4); } }
+  vic.salva = null; chipSolleva();
+}
+const _g = new THREE.Vector3(), _d = new THREE.Vector3();
+function seguiEdificio(dt) {
+  const o = vic.segui; if (!o || !o.su) { vic.segui = false; return; }
+  vic.seguiT += dt; if (vic.seguiT > 2.6) { vic.segui = false; return; }
+  fuocoDi(o, _g); const R = INF.raggioDi(o) * o.pivot.scale.x;
+  _d.copy(camera.position).sub(controls.target); _d.y = 0; if (_d.lengthSq() < 1e-6) _d.set(0, 0, 1); _d.normalize();
+  _d.multiplyScalar(Math.cos(.7)).add(new THREE.Vector3(0, Math.sin(.7), 0));
+  const dist = Math.max(controls.minDistance * 1.5, R / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * .95);
+  camera.position.lerp(_g.clone().addScaledVector(_d, dist), 1 - Math.exp(-dt * 3));
+}
+// volo della camera della scena (anteprima)
+const fly = { t: 1, dur: 1.4, p0: new THREE.Vector3(), p1: new THREE.Vector3(), t0: new THREE.Vector3(), t1: new THREE.Vector3() };
+function voloCamera(p, t, dur = 1.6) { fly.p0.copy(camera.position); fly.t0.copy(controls.target); fly.p1.copy(p); fly.t1.copy(t); fly.t = 0; fly.dur = dur; }
+function passoVicino(dt) {
+  if (st.modo !== 'anteprima') return;
+  if (fly.t < 1) {
+    fly.t = Math.min(1, fly.t + dt / fly.dur); const e = ease(fly.t);
+    camera.position.lerpVectors(fly.p0, fly.p1, e); controls.target.lerpVectors(fly.t0, fly.t1, e);
+  } else if (vic.segui) seguiEdificio(dt);
+}
+
 // transizione tra le materie: un'icona animata della materia che «ti porta» nel suo mondo
 const ICONE = {
   geomatica: `<svg viewBox="0 0 120 120"><g class="scan"><path d="M20 92 Q60 20 100 92" /><path d="M34 92 Q60 42 86 92" /><path d="M48 92 Q60 62 72 92" /></g>
@@ -904,7 +941,7 @@ function suTocco(x, y) {
   }
   if (st.materia === 'informatica' && INF) {
     const l = INF.visibili(), h = ray.intersectObjects(l.map(o => o.pivot), true).find(h => h.object.isMesh && h.object.visible);
-    if (h) { const o = l.find(o => risaleA(h.object, o.pivot)); if (o && !o.su) { solleva(o); chipSolleva(); } return !!o; }
+    if (h) { const o = l.find(o => risaleA(h.object, o.pivot)); if (o && !o.su) vediDaVicino(o); return !!o; }
   }
   if (st.materia === 'geomatica' && nuvF) {
     const h = ray.intersectObjects(parti.geomatica.children.filter(o => o.userData.tocca), false);
@@ -1583,7 +1620,7 @@ function avviaAnteprima() {
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
   eventi(renderer.domElement); suggerisci();
   // se si tocca il modello durante il giro, il giro si ferma e si continua a mano
-  renderer.domElement.addEventListener('pointerdown', () => { if (tour.attivo) avviaGiro(false); volo.t = 1; });
+  renderer.domElement.addEventListener('pointerdown', () => { if (tour.attivo) avviaGiro(false); volo.t = 1; vic.segui = false; });
   // i pulsanti delle materie in basso tolgono le opzioni: le rimetto
   const imposta0 = impostaMateria; window.__ar.impostaMateria = m => { imposta0(m); chipVirtuali(); };
   document.querySelectorAll('#materie button').forEach(b => b.onclick = () => { if (tour.attivo) avviaGiro(false); transizione(b.dataset.materia); imposta0(b.dataset.materia); chipVirtuali(); });
@@ -1591,7 +1628,7 @@ function avviaAnteprima() {
   renderer.setAnimationLoop(() => {
     const dt = Math.min(orologio.getDelta(), .1);
     if (volo.t < 1) { volo.t = Math.min(1, volo.t + dt / 2.6); camera.position.lerpVectors(volo.da, volo.a, ease(volo.t)); controls.target.copy(centro); }
-    passoGiro(dt);
+    passoGiro(dt); passoVicino(dt);
     passo(dt); controls.update(); renderer.render(scene, camera);
   });
 }

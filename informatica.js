@@ -8,7 +8,8 @@
 // Edifici e colonnine si sollevano (come la caserma) per vederli da vicino.
 // Coordinate: modello in metri = mm del plastico; three.js (x, quota, -y).
 let T, A, D = null;
-const inf = { t: 0, play: false, vel: 2, persone: true, colonnine: true, targhe: true, pronta: false, ultimo: -1 };
+const inf = { t: 0, play: false, vel: 2, persone: true, colonnine: true, targhe: true, pronta: false, ultimo: -1,
+  fuoco: null, vicino: false };   // fuoco: elemento guardato da vicino; vicino: vista a grandezza reale (marciapiede)
 const edi = [], col = [], cbs = [];
 let gruppo, pedoni, orologio;
 const giorni = ['domenica', 'lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato'];
@@ -200,7 +201,7 @@ function muoviPedoni(dt) {
     const comp = Math.min(1, w.t * 6, (1 - w.t) * 6);               // compare e svanisce (scala) agli estremi
     // il pedone sta nel pivot dell'edificio: se l'edificio è sollevato, cammina con lui
     p.set(x, A.S.base + Math.abs(Math.sin(w.t * 26)) * .08, -y).applyMatrix4(w.E.o.contenuto.matrixWorld).applyMatrix4(mInv());
-    const sc = K * comp * (w.E.o.pivot.scale.x || 1);
+    const sc = (inf.vicino ? 1 : K) * comp * (w.E.o.pivot.scale.x || 1);
     q.setFromAxisAngle(Y, Math.atan2(w.a[1] - w.da[1], w.a[0] - w.da[0]));
     M.compose(p, q, s.set(sc, sc, sc)); a.setMatrixAt(i, M); b.setMatrixAt(i, M);
   }
@@ -300,7 +301,7 @@ export function aggiorna(dt, forza = false) {
   if (inf.play) { inf.t += dt * inf.vel; if (inf.t >= D.n) inf.t -= D.n; }
   const i = Math.floor(inf.t), cambiato = i !== inf.ultimo;
   const col_ = new T.Color();
-  const fuoco = [...edi.map(E => E.o), ...col.map(C => C.o)].find(o => o.su) || null;
+  const fuoco = inf.fuoco || [...edi.map(E => E.o), ...col.map(C => C.o)].find(o => o.su) || null;
   const vede = o => !fuoco || fuoco === o;
   const cam = A.occhio?.(), occhio = cam ? new T.Vector3().setFromMatrixPosition(cam.matrixWorld).applyMatrix4(mInv()) : null;
   for (const E of edi) {
@@ -339,16 +340,16 @@ export function aggiorna(dt, forza = false) {
     C.stato = st;
     const chiave = st + '-' + n; if (chiave !== C.chiave || forza) { C.chiave = chiave; disegnaStatoColonnina(C, n); }
     // sopra la testa della colonnina, anche quando è sollevata; da vicino non copre la scena
-    const sc = 2.4 - 1.2 * (C.o.k || 0), cima = new T.Vector3(C.c.p[0], C.c.y + 1.6 * sc + 1.2, -C.c.p[1]).applyMatrix4(C.o.contenuto.matrixWorld).applyMatrix4(mInv());
-    const kc = 1 + (C.o.pivot.scale.x - 1) * .12, dc = occhio ? cima.distanceTo(occhio) : 1e9, lc = Math.min(41 * kc, dc * .27);
+    const sc = 2.4 - 1.2 * (C.o.k || 0), cima = new T.Vector3(C.c.p[0], C.c.y + 1.6 * sc + (inf.vicino ? .35 : 1.2), -C.c.p[1]).applyMatrix4(C.o.contenuto.matrixWorld).applyMatrix4(mInv());
+    const kc = 1 + (C.o.pivot.scale.x - 1) * .12, dc = occhio ? cima.distanceTo(occhio) : 1e9, lc = Math.min(41 * kc, dc * (inf.vicino ? .22 : .27));
     C.tg.sprite.position.copy(cima); C.tg.sprite.scale.set(lc, lc * C.tg.h / C.tg.w, 1); C.tg.sprite.visible = inf.colonnine && inf.targhe && vede(C.o);
     for (const s of C.stalli) {                     // l'auto arriva (scivola dentro) e riparte
       s.k = THREE_clamp(s.k + (s.occ ? dt : -dt) * 2.5, 0, 1); if (forza) s.k = s.occ ? 1 : 0;
-      s.auto.visible = s.k > 0; s.auto.position.x = (1 - s.k) * 6; s.auto.scale.setScalar(1.3 * Math.min(1, s.k * 3));
+      s.auto.visible = s.k > 0; s.auto.position.x = (1 - s.k) * 6; s.auto.scale.setScalar((inf.vicino ? 1 : 1.3) * Math.min(1, s.k * 3));
       s.riga.material.color.setHex(s.occ ? 0xef4b4b : 0x2fbf71);
     }
     C.zolla.visible = C.o.k > 0;
-    const kk = C.o.k || 0; C.asta.scale.setScalar(2.4 - 1.2 * kk); C.alone.scale.setScalar(1 - .55 * kk);
+    const kk = inf.vicino ? 1 : C.o.k || 0; C.asta.scale.setScalar(inf.vicino ? 1 : 2.4 - 1.2 * kk); C.alone.scale.setScalar(inf.vicino ? .3 : 1 - .55 * kk);
   }
   orologio.sprite.visible = !!A.visore?.() && inf.targhe;
   if ((cambiato || forza) && orologio.sprite.visible) disegnaOrologio();
@@ -365,6 +366,12 @@ export function nomeDi(o) {
   const C = col.find(x => x.o === o); return C ? 'Colonnina ' + C.c.indirizzo : '';
 }
 // piccolo riassunto per la colonnina sollevata
+// raggio dell'elemento (m del modello, prima del sollevamento): serve per inquadrarlo
+export function raggioDi(o) {
+  const E = edi.find(x => x.o === o); if (E) { const b = E.teca.geometry.boundingBox, d = b.getSize(new T.Vector3()); return d.length() / 2; }
+  const C = col.find(x => x.o === o); return C ? (6 + 5.5 * C.stalli.length) / 2 + 2 : 20;
+}
+export const eColonnina = o => col.some(C => C.o === o);
 export function nomeBreve(C) {                  // «Bixio», «Adriano 8», «Cavalli 33»
   return C.c.indirizzo.replace(/\s*\(.*\)$/, '').replace(/^(Corso|Via|Piazza)\s+/, '').replace(/^(Francesco|Nino|Giovanni Carlo)\s+/, '');
 }

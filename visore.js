@@ -257,6 +257,10 @@ function seleziona(g, giu) {
   }
   if (st.modo === 'vera') teletrasporto(h.point);
 }
+async function vediDaVicino(o) {
+  if (st.modo === 'vera') await vaiVera(false);
+  o.su ? A.abbassa(o) : A.solleva(o); disegnaMenu();
+}
 const risale = (o, p) => { for (let x = o; x; x = x.parent) if (x === p) return true; return false; };
 const yawRaggio = g => { const d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld); return Math.atan2(d.x, d.z); };
 function passoIngressi() {
@@ -427,7 +431,7 @@ function disegnaInformatica(P, y) {
   x.beginPath(); x.arc(mx, gy + gh - gh * tot(t - g0) / M, 6, 0, 7); x.fill();
   P.zone.push({ id: 'inf-ora', a: gx, b: gy - 8, w: gw, h: gh + 12, cursore: true });  // trascinando sul grafico si cambia ora
   y += 184;
-  testo(P, 'Tocca un edificio o una colonnina per vederlo da vicino', 30, y + 8, 16, '#e8edf2', 600); y += 28;
+  y = testoA(P, 'Tocca un edificio o una colonnina: si solleva davanti a te. Ritocca per rimetterlo giù.', 30, y, 580, 15, '#e8edf2') + 10;
   const l = I.toccabili();
   ed.forEach((E, i) => {
     const o = E.o, id = 'inf-s' + l.indexOf(o), a = 24 + i * 200, v = E.e.serie[t], L = v < E.e.soglie[0] ? 0 : v < E.e.soglie[1] ? 1 : 2;
@@ -558,7 +562,7 @@ function premiPannello(mesh, uv, g, poke = false) {
     const I = A.INF, k = id.slice(4);
     if (k === 'play') I.suona();
     else if (k === 'gm' || k === 'gp') { I.vai(I.stato.t + (k === 'gp' ? 96 : -96)); I.aggiorna(0, true); aggiornaSole(); }
-    else if (k[0] === 's' && /^s\d+$/.test(k)) { const o = I.toccabili()[+k.slice(1)]; if (o) o.su ? A.abbassa(o) : A.solleva(o); }
+    else if (k[0] === 's' && /^s\d+$/.test(k)) { const o = I.toccabili()[+k.slice(1)]; if (o) vediDaVicino(o); }
     else { I.stato[k] = !I.stato[k]; I.aggiorna(0, true); }
   }
   disegnaMenu();
@@ -701,26 +705,30 @@ function mostraScheda(h) {
 }
 
 // ------------------------------------------------------------------ vista 1:1 davanti alla facciata dell'area 2
-function centro1a1() { const f = A.S.facciata; return new T.Vector3(f.p[0], A.S.base, -f.p[1]); }
-async function vaiVera(on) {
-  if (on === (st.modo === 'vera')) return;
+function centro1a1() { const q = st.punto; if (q) return new T.Vector3(q.x, q.z0, -q.y); const f = A.S.facciata; return new T.Vector3(f.p[0], A.S.base, -f.p[1]); }
+// punto (facoltativo): {x, y, dx, dy, z0} = dove stare e dove guardare (coordinate del modello) e quota del terreno;
+// senza punto: davanti alla facciata dell'area 2
+async function vaiVera(on, punto = null) {
+  if (on === (st.modo === 'vera') && !punto) return;
   await dissolvenza(async () => {
     const { mondo, S } = A;
     A.sollevabili.forEach(o => { o.su = false; o.k = 0; o.ricompatta = null; });
     A.esploso.value = 0; scheda.mesh.visible = false;
     if (on) {
-      st.modo = 'vera';
+      st.modo = 'vera'; st.punto = punto;
       const f = S.facciata, cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
       const fw = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); fw.y = 0; fw.normalize();
-      // punto di vista: 9 m davanti alla facciata (tra i dehors e la recinzione del campo), guardando la facciata
-      const sx = f.p[0] + f.n[0] * 9, sy = f.p[1] + f.n[1] * 9;
-      const verso = new T.Vector3(-f.n[0], 0, f.n[1]);               // dal punto di vista verso la facciata (coordinate three)
+      // punto di vista: 9 m davanti alla facciata (tra i dehors e la recinzione del campo), guardando la facciata;
+      // con Informatica: sul marciapiede davanti alla colonnina scelta
+      const sx = punto ? punto.x : f.p[0] + f.n[0] * 9, sy = punto ? punto.y : f.p[1] + f.n[1] * 9;
+      const verso = punto ? new T.Vector3(punto.dx, 0, -punto.dy) : new T.Vector3(-f.n[0], 0, f.n[1]);   // verso dove si guarda (three)
       const th = Math.atan2(-fw.z, fw.x) - Math.atan2(-verso.z, verso.x);
       vera.position.set(testa.x, 0, testa.z); vera.rotation.set(0, th, 0);
-      vera.add(mondo); mondo.scale.setScalar(1); mondo.position.set(-sx, -S.base, sy);
+      vera.add(mondo); mondo.scale.setScalar(1); mondo.position.set(-sx, -(punto ? punto.z0 : S.base), sy);
       cielo.visible = true; scene.fog = new T.Fog(0xdde3e8, 120, 900);
     } else {
-      st.modo = 'plastico';
+      st.modo = 'plastico'; st.punto = null;
+      if (A.INF) { A.INF.stato.fuoco = null; A.INF.stato.vicino = false; A.INF.aggiorna(0, true); }
       ancora.g.add(mondo); mondo.scale.setScalar(.001); mondo.position.set(0, 0, 0);
       cielo.visible = false; scene.fog = null;
     }
