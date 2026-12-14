@@ -106,3 +106,4 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
 #allinea button[data-a=zero], #allinea button.fatto { font-size: 12px; }
 #allinea button.fatto { border-color: var(--ciano); }
 @media (min-width:768px) and (pointer:coarse), (min-width:1000px) { #allinea .griglia { grid-template-columns: repeat(4, 60px); } #allinea button { height: 54px; } }
+#allinea button.largo { width: 100%; margin-top: 8px; font-size: 13px; border-color: var(--ciano); }

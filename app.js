@@ -841,18 +841,52 @@ async function avviaAR() {
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), k = new THREE.Vector3();
   const pm = new THREE.Vector3(), qm = new THREE.Quaternion(), km = new THREE.Vector3();
   let haStima = false, perso = 0, tPerso = 0; const a1 = new THREE.Quaternion();
+  const vis = [], zA = new THREE.Vector3(), pA = new THREE.Vector3();
+  const filtro = { t: performance.now(), v: new THREE.Vector3(), vNuova: new THREE.Vector3(), pPrec: new THREE.Vector3() };
+  // correzione di ogni marker (fogli del tappetino uniti a mano: un marker può essere spostato di qualche mm).
+  // Si impara da sola quando se ne vedono due insieme e resta salvata nel telefono.
+  const cal = S.marker.map(() => ({ x: 0, y: 0, r: 0 }));
+  try { const v = JSON.parse(localStorage.getItem('comala-marker') || 'null'); if (v?.length === cal.length) v.forEach((c, i) => Object.assign(cal[i], c)); } catch (e) {}
+  const calM = cal.map(() => new THREE.Matrix4());
+  const faiCalM = i => { const m = S.marker[i], c = cal[i];
+    calM[i].makeTranslation(m.x + c.x, 0, -m.y - c.y).multiply(new THREE.Matrix4().makeRotationY(c.r)).multiply(new THREE.Matrix4().makeTranslation(-m.x, 0, m.y)); };
+  cal.forEach((c, i) => faiCalM(i));
+  const Mi = new THREE.Matrix4(), Mm = new THREE.Matrix4(), E = new THREE.Matrix4(), tE = new THREE.Vector3(), qE = new THREE.Quaternion(), sE = new THREE.Vector3(), eY = new THREE.Euler();
+  let salvaCal = 0;
+  function impara(vis, pm, qm, km) {
+    const buoni = vis.filter(v => v.fronte > .35); if (buoni.length < 2) return;
+    Mm.compose(pm, qm, km);
+    for (const v of buoni) {
+      // scarto tra la posa data da questo marker e la media, nel sistema del plastico (mm), attorno al marker
+      const m = S.marker[v.i];
+      E.copy(Mi.compose(v.p, v.q, v.k).invert()).multiply(Mm);
+      E.premultiply(new THREE.Matrix4().makeTranslation(-m.x, 0, m.y)).multiply(new THREE.Matrix4().makeTranslation(m.x, 0, -m.y));
+      E.decompose(tE, qE, sE); eY.setFromQuaternion(qE, 'YXZ');
+      const c = cal[v.i], g = .02;
+      c.x = THREE.MathUtils.clamp(c.x + g * tE.x, -8, 8); c.y = THREE.MathUtils.clamp(c.y - g * tE.z, -8, 8); c.r = THREE.MathUtils.clamp(c.r + g * eY.y, -.035, .035);
+    }
+    // la media delle correzioni resta zero: l'insieme non scivola (la posizione assoluta la dà l'allineamento automatico)
+    const mx = cal.reduce((s, c) => s + c.x, 0) / cal.length, my = cal.reduce((s, c) => s + c.y, 0) / cal.length, mr = cal.reduce((s, c) => s + c.r, 0) / cal.length;
+    cal.forEach((c, i) => { c.x -= mx; c.y -= my; c.r -= mr; faiCalM(i); });
+    if (performance.now() > salvaCal) { salvaCal = performance.now() + 3000; try { localStorage.setItem('comala-marker', JSON.stringify(cal)); } catch (e) {} }
+  }
   renderer.setAnimationLoop(() => {
     const conGiro = !!giro.q && !giro.no;
     if (conGiro) { Rwc.makeRotationFromQuaternion(giro.q); Rcw.copy(Rwc).invert(); } else { Rwc.identity(); Rcw.identity(); }
-    // misura: media dei marker visibili, nel riferimento fisso
-    let n = 0;
+    // misura: media PESATA dei marker visibili, nel riferimento fisso. Un marker visto di fronte e da vicino dà una
+    // posa precisa, uno visto di sbieco o lontano no: girando intorno al plastico contano di più quelli buoni.
+    let n = 0, Wt = 0; vis.length = 0;
     anc.forEach((a, i) => {
       if (!a.group.visible) return;
-      M.multiplyMatrices(Rwc, a.group.matrix).multiply(off[i]).decompose(p, q, k);
+      M.multiplyMatrices(Rwc, a.group.matrix).multiply(off[i]).multiply(calM[i]).decompose(p, q, k);
+      zA.setFromMatrixColumn(a.group.matrix, 2).normalize(); pA.setFromMatrixPosition(a.group.matrix);
+      const fronte = Math.max(.06, -zA.dot(pA.clone().normalize())), w = fronte * fronte / Math.max(pA.length(), 1e-3);
+      vis.push({ i, p: p.clone(), q: q.clone(), k: k.clone(), fronte });
       if (n === 0) { pm.copy(p); qm.copy(q); km.copy(k); }
-      else { pm.lerp(p, 1 / (n + 1)); qm.slerp(q, 1 / (n + 1)); km.lerp(k, 1 / (n + 1)); }
-      n++;
+      else { const f = w / (Wt + w); pm.lerp(p, f); qm.slerp(q, f); km.lerp(k, f); }
+      Wt += w; n++;
     });
+    if (n >= 2) impara(vis, pm, qm, km);
     if (n && giro.q && !giro.no) {     // autocontrollo: col giroscopio giusto la misura nel riferimento fisso cambia meno
       const i = anc.findIndex(a => a.group.visible); a1.setFromRotationMatrix(anc[i].group.matrix);
       if (giro.qG) { giro.eG += qm.angleTo(giro.qG); giro.eC += a1.angleTo(giro.qC); }
@@ -861,11 +895,29 @@ async function avviaAR() {
     } else if (giro.qG) giro.qG = null;
     if (n) {
       const mm = pm.distanceTo(P) / Math.max(K.x, 1e-6), ang = Q.angleTo(qm);   // scarto in mm del plastico e in radianti
-      if (!haStima || mm > 120 || ang > .5) { P.copy(pm); Q.copy(qm); K.copy(km); haStima = true; }
+      const ora = performance.now(), dt = THREE.MathUtils.clamp((ora - filtro.t) / 1000, 1 / 120, .1); filtro.t = ora;
+      if (!haStima || mm > 120 || ang > .5) { P.copy(pm); Q.copy(qm); K.copy(km); haStima = true; filtro.v.set(0, 0, 0); filtro.pPrec.copy(pm); }
       else {
-        // fermo: correzione lenta (niente tremolio); se lo scarto cresce, si recupera più in fretta
-        const a = conGiro ? THREE.MathUtils.clamp(.025 + mm / 400 + ang * .4, .025, .5) : THREE.MathUtils.clamp(.12 + mm / 150 + ang * .8, .12, .6);
-        P.lerp(pm, a); Q.slerp(qm, a); K.lerp(km, a);
+        // filtro adattivo (tipo «One Euro»): da fermi liscia molto (niente tremolio), quando si cammina intorno al
+        // plastico la velocità stimata alza la frequenza di taglio e il modello segue subito, senza restare indietro
+        filtro.vNuova.copy(pm).sub(filtro.pPrec).divideScalar(dt); filtro.pPrec.copy(pm);
+        filtro.v.lerp(filtro.vNuova, 1 - Math.exp(-dt * 2 * Math.PI * 1.0));
+        const vel = filtro.v.length() / Math.max(K.x, 1e-6);                  // mm/s del plastico rispetto al telefono
+        const fc = (conGiro ? .25 : .9) + .08 * vel, a = 1 - Math.exp(-dt * 2 * Math.PI * fc);
+        // rotazione: col giroscopio l'orientamento del plastico nel riferimento fisso non cambia camminando
+        const ar = conGiro ? THREE.MathUtils.clamp(.03 + ang * .5, .03, .5) : THREE.MathUtils.clamp(a + ang * .8, .08, .7);
+        P.lerp(pm, a); Q.slerp(qm, ar); K.lerp(km, Math.min(a, .1));
+      }
+      // telefono fermo (stima che non si muove) -> allineamento automatico, qualche volta dopo ogni aggancio
+      { // fermo = il marker si muove poco rispetto alla fotocamera (fotogramma e posa coincidono)
+        const i = anc.findIndex(a => a.group.visible), lato = S.marker[i].lato;
+        const v = new THREE.Vector3().setFromMatrixPosition(anc[i].group.matrix), sp = auto.vPrec ? v.distanceTo(auto.vPrec) * lato : 99;
+        auto.fermo = (auto.iPrec === i && sp < .6) ? auto.fermo + 1 : 0; auto.vPrec = v; auto.iPrec = i;
+      }
+      if (auto.fermo > 12 && (auto.lento || auto.fatti < 8) && performance.now() > auto.prossimo && haStima) {
+        auto.prossimo = performance.now() + (auto.lento ? 15000 : 1500);
+        const M0 = new THREE.Matrix4().multiplyMatrices(Rcw, new THREE.Matrix4().compose(P, Q, K));
+        try { provaAllineamento(mind.video, M0); } catch (e) { console.warn('allineamento automatico', e); auto.fatti = 99; auto.lento = false; }
       }
       perso = 0; tPerso = performance.now();
       if (!agganciato) { agganciato = true; $('#stato').classList.add('ok'); suggerisci(); avviaIntro(); }
@@ -877,7 +929,7 @@ async function avviaAR() {
       if (n === 0 && agganciato) $('#stato span').textContent = 'Inquadra di nuovo un marker per riallineare';
       else if (n && $('#stato span').textContent.startsWith('Inquadra')) suggerisci();
     } else if (agganciato || (haStima && !tieni)) {
-      agganciato = false; haStima = false; mondo.visible = false; $('#stato').classList.remove('ok');
+      agganciato = false; haStima = false; mondo.visible = false; auto.fatti = 0; auto.buoni = 0; auto.lento = false; $('#stato').classList.remove('ok');   // il plastico può essere stato spostato: si riallinea
       $('#stato span').textContent = 'Inquadra uno dei marker intorno al plastico';
     }
     passo(); renderer.render(scene, camera);
@@ -890,10 +942,7 @@ async function avviaAR() {
 const corr = { x: 0, y: 0, z: 0, r: 0, k: 1 }, corrM = new THREE.Matrix4();
 try { Object.assign(corr, JSON.parse(localStorage.getItem('comala-allinea') || '{}')); } catch (e) {}
 function aggiornaCorr() {
-  const cx = S.W / 2, cz = -S.H / 2, t = new THREE.Matrix4();
-  corrM.makeTranslation(cx + corr.x, corr.z, cz - corr.y)
-    .multiply(t.makeRotationY(THREE.MathUtils.degToRad(corr.r))).multiply(new THREE.Matrix4().makeScale(corr.k, corr.k, corr.k))
-    .multiply(new THREE.Matrix4().makeTranslation(-cx, 0, -cz));
+  matCorr(corr, corrM);
   const v = $('#allinea-val');
   if (v) v.textContent = `x ${corr.x.toFixed(1)} mm · y ${corr.y.toFixed(1)} mm · rotazione ${corr.r.toFixed(1)}° · scala ${(corr.k * 100).toFixed(1)} % · quota ${corr.z.toFixed(1)} mm`;
   try { localStorage.setItem('comala-allinea', JSON.stringify(corr)); } catch (e) {}
@@ -910,9 +959,175 @@ function preparaAllinea() {
     const passi = { x: .5, y: .5, r: .2, k: .002, z: .2 };
     if (a === 'zero') Object.assign(corr, { x: 0, y: 0, z: 0, r: 0, k: 1 });
     else if (a === 'fatto') return mostraAllinea(false);
+    else if (a === 'auto') { auto.fatti = 0; auto.buoni = 0; auto.lento = false; auto.prossimo = 0; $('#stato span').textContent = 'Allineamento automatico: tieni fermo il telefono'; return; }
     else { const c = a[0], s = a[1] === '+' ? 1 : -1; corr[c] = +(corr[c] + s * passi[c]).toFixed(4); }
     aggiornaCorr();
   });
+}
+
+// ------------------------------------------------------------------ allineamento automatico (AR)
+// A telefono fermo si prende un fotogramma della fotocamera, se ne ricavano i contorni (bordi delle masse stampate) e
+// si cerca la piccola correzione (spostamento, rotazione, scala) che fa cadere gli spigoli del modello sui contorni
+// veri. Si ripete qualche volta e si applica a metà ogni volta, così una misura sbagliata non sposta tutto.
+const auto = { punti: null, cv: null, g: null, prossimo: 0, fatti: 0, fermo: 0, buoni: 0 };
+function matCorr(c, out = new THREE.Matrix4()) {
+  const cx = S.W / 2, cz = -S.H / 2;
+  return out.makeTranslation(cx + c.x, c.z, cz - c.y).multiply(new THREE.Matrix4().makeRotationY(THREE.MathUtils.degToRad(c.r)))
+    .multiply(new THREE.Matrix4().makeScale(c.k, c.k, c.k)).multiply(new THREE.Matrix4().makeTranslation(-cx, 0, -cz));
+}
+function puntiSpigoli() {               // punti ogni 1,5 mm sugli spigoli delle masse stampate, con la direzione dello spigolo
+  const a = spigoli.geometry.attributes.position, out = [];
+  for (let i = 0; i < a.count; i += 2) {
+    const x0 = a.getX(i), y0 = a.getY(i), z0 = a.getZ(i), x1 = a.getX(i + 1), y1 = a.getY(i + 1), z1 = a.getZ(i + 1);
+    const L = Math.hypot(x1 - x0, y1 - y0, z1 - z0); if (L < .5) continue;
+    const n = Math.max(1, Math.round(L / 1.5)), d = [(x1 - x0) / L, (y1 - y0) / L, (z1 - z0) / L];
+    for (let j = 0; j < n; j++) { const t = (j + .5) / n; out.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, z0 + (z1 - z0) * t, ...d]); }
+  }
+  for (let i = out.length - 1; i > 0; i--) { const j = (rnd() * (i + 1)) | 0; [out[i], out[j]] = [out[j], out[i]]; }
+  return new Float32Array(out.slice(0, 3500).flat());
+}
+const NB = 6;                            // classi di orientamento dei contorni (30° l'una)
+function mappaDistanze(src, sw, sh, w, h, maschera) {   // contorni del fotogramma (Sobel) dentro la sagoma del plastico,
+  // divisi per orientamento, e per ogni classe la distanza di ogni pixel dal contorno più vicino con quell'orientamento
+  if (!auto.cv) { auto.cv = document.createElement('canvas'); auto.g = auto.cv.getContext('2d', { willReadFrequently: true }); }
+  auto.cv.width = w; auto.cv.height = h; auto.g.drawImage(src, 0, 0, w, h);
+  const px = auto.g.getImageData(0, 0, w, h).data, gr = new Float32Array(w * h), mag = new Float32Array(w * h), ori = new Uint8Array(w * h);
+  for (let i = 0; i < w * h; i++) gr[i] = .299 * px[4 * i] + .587 * px[4 * i + 1] + .114 * px[4 * i + 2];
+  const ist = new Uint32Array(256);
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (!maschera[i]) continue;
+    const gx = gr[i - w + 1] + 2 * gr[i + 1] + gr[i + w + 1] - gr[i - w - 1] - 2 * gr[i - 1] - gr[i + w - 1];
+    const gy = gr[i + w - 1] + 2 * gr[i + w] + gr[i + w + 1] - gr[i - w - 1] - 2 * gr[i - w] - gr[i - w + 1];
+    mag[i] = Math.min(255, Math.hypot(gx, gy) / 4); ist[mag[i] | 0]++;
+    let t = Math.atan2(gy, gx); if (t < 0) t += Math.PI; ori[i] = Math.min(NB - 1, (t / Math.PI * NB) | 0);
+  }
+  const dentro = maschera.reduce((a, b) => a + b, 0);
+  let soglia = 255, conta = 0; while (soglia > 8 && conta < dentro * .12) conta += ist[soglia--];   // il 12 % più marcato
+  // non-massimi soppressi in modo semplice: un pixel è contorno se è più marcato dei vicini lungo il gradiente
+  const INF = 1e4, d = Array.from({ length: NB }, () => new Float32Array(w * h).fill(INF));
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) {
+    const i = y * w + x; if (mag[i] <= soglia) continue;
+    const t = (ori[i] + .5) / NB * Math.PI, dx = Math.round(Math.cos(t)), dy = Math.round(Math.sin(t));
+    if (mag[i] < mag[i + dy * w + dx] || mag[i] < mag[i - dy * w - dx]) continue;
+    const o = ori[i];
+    d[o][i] = 0; d[(o + 1) % NB][i] = 0; d[(o + NB - 1) % NB][i] = 0;          // tolleranza di ±30°
+  }
+  for (const D of d) {
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (x) D[i] = Math.min(D[i], D[i - 1] + 1); if (y) D[i] = Math.min(D[i], D[i - w] + 1, x ? D[i - w - 1] + 1.4 : INF, x < w - 1 ? D[i - w + 1] + 1.4 : INF); }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) { const i = y * w + x; if (x < w - 1) D[i] = Math.min(D[i], D[i + 1] + 1); if (y < h - 1) D[i] = Math.min(D[i], D[i + w] + 1, x < w - 1 ? D[i + w + 1] + 1.4 : INF, x ? D[i + w - 1] + 1.4 : INF); }
+  }
+  return { d, w, h };
+}
+let rtProf, scenaProf, gruppoProf;
+function profonditaPlastico(Mp, sorgente, w, h, rett, tela) {
+  // la tela 3D e l'immagine della fotocamera possono avere inquadrature diverse: si rende la profondità con la stessa
+  // camera e la si legge nelle coordinate dell'immagine
+  if (!scenaProf) {
+    scenaProf = new THREE.Scene(); gruppoProf = new THREE.Group(); gruppoProf.matrixAutoUpdate = false; scenaProf.add(gruppoProf);
+    const md = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    plastico.traverse(o => { if (o.isMesh) gruppoProf.add(new THREE.Mesh(o.geometry, md)); });
+  }
+  const W = Math.round(tela.width / 2), H = Math.round(tela.height / 2);
+  if (!rtProf || rtProf.width !== W || rtProf.height !== H) { rtProf?.dispose(); rtProf = new THREE.WebGLRenderTarget(W, H); }
+  gruppoProf.matrix.copy(Mp); gruppoProf.matrixWorldNeedsUpdate = true; scenaProf.updateMatrixWorld(true);
+  const prima = renderer.getRenderTarget(), cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha();
+  renderer.setRenderTarget(rtProf); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scenaProf, camera);
+  renderer.setRenderTarget(prima); renderer.setClearColor(cc, ca);   // in AR lo sfondo deve restare trasparente (si vede la fotocamera)
+  const buf = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rtProf, 0, 0, W, H, buf);
+  const d = new Float32Array(w * h).fill(1), maschera = new Uint8Array(w * h);
+  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) {
+    const cx = rett.left + (u + .5) / w * rett.width, cy = rett.top + (v + .5) / h * rett.height;      // pixel dell'immagine -> schermo
+    const X = Math.floor((cx - tela.left) / tela.width * W), Y = H - 1 - Math.floor((cy - tela.top) / tela.height * H);
+    if (X < 0 || Y < 0 || X >= W || Y >= H) continue;
+    const k = (Y * W + X) * 4;
+    // RGBADepthPacking di three.js: profondità = r/256^3 + g/256^2 + b/256 + a (valori 0..1, con 255/256)
+    const dd = (buf[k] * 1 / (256 * 256 * 256) + buf[k + 1] / (256 * 256) + buf[k + 2] / 256 + buf[k + 3]) / 255 * (255 / 256) ;
+    if (buf[k] === 255 && buf[k + 1] === 255 && buf[k + 2] === 255 && buf[k + 3] === 255) continue;   // sfondo
+    d[v * w + u] = dd;
+  }
+  // maschera: sagoma del plastico allargata di 3 pixel
+  for (let v = 0; v < h; v++) for (let u = 0; u < w; u++) if (d[v * w + u] < 1)
+    for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) { const vv = v + a, uu = u + b; if (vv >= 0 && uu >= 0 && vv < h && uu < w) maschera[vv * w + uu] = 1; }
+  return { d, maschera };
+}
+// sorgente = video della fotocamera (o tela), rett = dove sta sullo schermo; M0 = posizione del plastico senza correzione
+function stimaAllineamento(sorgente, sw, sh, rett, M0) {
+  if (!auto.punti) auto.punti = puntiSpigoli();
+  const w = 400, h = Math.round(w * sh / sw), tela = renderer.domElement.getBoundingClientRect();
+  camera.updateMatrixWorld();
+  const PV = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), T = new THREE.Matrix4(), C = new THREE.Matrix4();
+  // profondità del plastico vista dalla fotocamera (posa attuale), alla risoluzione della mappa: serve a sapere quali
+  // spigoli si vedono davvero e dove cercare i contorni (non sui marker, sul tappetino o sul tavolo)
+  const Mp = new THREE.Matrix4().multiplyMatrices(M0, matCorr(corr, C));
+  const prof = profonditaPlastico(Mp, sorgente, w, h, rett, tela);
+  const dm = mappaDistanze(sorgente, sw, sh, w, h, prof.maschera);
+  const P = auto.punti, CAP = 4, vis = new Uint8Array(P.length / 6);
+  { // spigoli visibili alla posa attuale (test di profondità con 1 % di tolleranza)
+    const e = T.multiplyMatrices(PV, Mp).elements, n0 = camera.near, f0 = camera.far, lin = d => n0 * f0 / (f0 - d * (f0 - n0));
+    for (let i = 0, j = 0; i < P.length; i += 6, j++) {
+      const x = P[i], y = P[i + 1], z = P[i + 2], ww = e[3] * x + e[7] * y + e[11] * z + e[15]; if (ww <= 0) continue;
+      const nx = (e[0] * x + e[4] * y + e[8] * z + e[12]) / ww, ny = (e[1] * x + e[5] * y + e[9] * z + e[13]) / ww, nz = (e[2] * x + e[6] * y + e[10] * z + e[14]) / ww;
+      const u = (((tela.left + (nx + 1) / 2 * tela.width) - rett.left) / rett.width * w) | 0, v = (((tela.top + (1 - ny) / 2 * tela.height) - rett.top) / rett.height * h) | 0;
+      if (u < 1 || v < 1 || u >= w - 1 || v >= h - 1) continue;
+      let ds = 1; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) ds = Math.max(ds === 1 ? 0 : ds, prof.d[(v + a) * w + u + b]);
+      const dp = nz * .5 + .5, lp = lin(dp), ls = lin(ds);
+      if (lp - ls < lp * .01) vis[j] = 1;
+    }
+  }
+  const costo = c => {
+    const e = T.multiplyMatrices(PV, M0).multiply(matCorr(c, C)).elements; let s = 0, n = 0;
+    const pr = (x, y, z) => { const w0 = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w0 <= 0) return null;
+      const nx = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w0, ny = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w0;
+      return [((tela.left + (nx + 1) / 2 * tela.width) - rett.left) / rett.width * dm.w, ((tela.top + (1 - ny) / 2 * tela.height) - rett.top) / rett.height * dm.h]; };
+    for (let i = 0, j = 0; i < P.length; i += 6, j++) {
+      if (!vis[j]) continue;
+      const a = pr(P[i], P[i + 1], P[i + 2]), b = pr(P[i] + P[i + 3], P[i + 1] + P[i + 4], P[i + 2] + P[i + 5]); if (!a || !b) continue;
+      const u = a[0] | 0, v = a[1] | 0;
+      if (u < 2 || v < 2 || u >= dm.w - 2 || v >= dm.h - 2) continue;
+      // direzione del gradiente atteso = perpendicolare allo spigolo proiettato
+      let t = Math.atan2(b[1] - a[1], b[0] - a[0]) + Math.PI / 2; t = ((t % Math.PI) + Math.PI) % Math.PI;
+      s += Math.min(dm.d[Math.min(NB - 1, (t / Math.PI * NB) | 0)][v * dm.w + u], CAP); n++;
+    }
+    return n > 250 ? s / n : Infinity;
+  };
+  if (auto.debug) {                       // solo per le prove: cosa vede l'algoritmo
+    const e = T.multiplyMatrices(PV, M0).multiply(matCorr(corr, C)).elements, pts = [];
+    for (let i = 0, j = 0; i < P.length; i += 6, j++) {
+      const x = P[i], y = P[i + 1], z = P[i + 2], w0 = e[3] * x + e[7] * y + e[11] * z + e[15]; if (w0 <= 0) continue;
+      const nx = (e[0] * x + e[4] * y + e[8] * z + e[12]) / w0, ny = (e[1] * x + e[5] * y + e[9] * z + e[13]) / w0;
+      pts.push([((tela.left + (nx + 1) / 2 * tela.width) - rett.left) / rett.width * dm.w, ((tela.top + (1 - ny) / 2 * tela.height) - rett.top) / rett.height * dm.h, vis[j]]);
+    }
+    auto.dbg = { dm, pts, prof };
+  }
+  const inizio = { ...corr }, c0 = costo(inizio);
+  let best = { ...inizio }, cb = c0;
+  const passi = { x: 2, y: 2, r: .6, k: .006 }, lim = { x: 10, y: 10, r: 4 };
+  for (let liv = 0; liv < 5; liv++) {
+    for (let giri = 0, meglio = true; meglio && giri < 6; giri++) {
+      meglio = false;
+      for (const p of ['x', 'y', 'r', 'k']) for (const s of [1, -1]) {
+        const c = { ...best }; c[p] += s * passi[p];
+        if (p === 'k' ? Math.abs(c.k - 1) > .04 : Math.abs(c[p]) > lim[p]) continue;
+        const v = costo(c); if (v < cb - 1e-4) { cb = v; best = c; meglio = true; }
+      }
+    }
+    for (const p in passi) passi[p] /= 2;
+  }
+  return { ok: isFinite(c0) && cb < c0 * .96, prima: c0, dopo: cb, corr: best };
+}
+function provaAllineamento(video, M0) {
+  if (!video?.videoWidth) return;
+  const r = stimaAllineamento(video, video.videoWidth, video.videoHeight, video.getBoundingClientRect(), M0);
+  auto.fatti++;
+  if (!r.ok) return;
+  const salto = Math.hypot(r.corr.x - corr.x, r.corr.y - corr.y) + Math.abs(r.corr.r - corr.r) * 3 + Math.abs(r.corr.k - corr.k) * 300;
+  for (const p of ['x', 'y', 'r', 'k']) corr[p] += (r.corr[p] - corr[p]) * .6;
+  aggiornaCorr();
+  auto.buoni = salto < .6 ? auto.buoni + 1 : 0;
+  if (auto.buoni >= 2) {                 // allineato: da qui solo un controllo ogni 15 s (anche girando intorno al plastico)
+    if (!auto.lento) { $('#stato span').textContent = 'Allineato al plastico'; setTimeout(suggerisci, 2500); }
+    auto.lento = true; auto.fatti = 0; auto.buoni = 0;
+  }
 }
 
 // ------------------------------------------------------------------ modello virtuale (senza plastico e senza fotocamera)
@@ -1055,4 +1270,4 @@ if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
 }
 if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
 ['gesturestart', 'gesturechange', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-window.__ar = { plasticoVirtuale, THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
+window.__ar = { auto, plasticoVirtuale, stimaAllineamento, matCorr, corr, get plastico() { return plastico; }, get renderer() { return renderer; }, THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
