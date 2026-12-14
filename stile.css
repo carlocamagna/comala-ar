@@ -71,3 +71,26 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
 #info h3 { margin: 0 0 6px; font-size: 17px; }
 #info p { margin: 0; color: var(--tenue); }
 [hidden] { display: none !important; }
+
+#gesti {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(90vw, 460px);
+  background: var(--vetro); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--bordo); border-radius: 16px; padding: 14px 18px; text-align: center;
+  font-size: 14px; line-height: 1.6; color: var(--tenue); pointer-events: none; transition: opacity .5s;
+}
+#gesti b { color: var(--testo); font-weight: 600; }
+#gesti.via { opacity: 0; }
+/* schermi grandi (iPad): pulsanti e cursori più grandi, facili da toccare */
+@media (min-width: 768px) and (pointer: coarse), (min-width: 1000px) {
+  #stato { font-size: 15px; padding: 10px 18px; }
+  #opzioni { right: 18px; gap: 10px; top: calc(env(safe-area-inset-top, 0px) + 72px); }
+  #opzioni button { font-size: 15px; padding: 11px 18px; }
+  #materie { gap: 8px; padding: 8px; border-radius: 20px; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); }
+  #materie button { font-size: 17px; padding: 13px 22px; border-radius: 14px; }
+  #pannello { width: min(70vw, 520px); padding: 16px 20px; gap: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 100px); }
+  #suggerimento { font-size: 14px; }
+  #gesti { font-size: 16px; width: min(70vw, 560px); }
+  #pannello .riga { font-size: 16px; grid-template-columns: 7em 1fr; }
+  #pannello .riga input { height: 40px; }
+  #pannello .secondario { padding: 14px; font-size: 16px; }
+}

@@ -6,6 +6,9 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = s => document.querySelector(s);
+// versione presa dall'indirizzo di app.js (index.html): i dati si scaricano di nuovo a ogni pubblicazione
+const VER = new URL(import.meta.url).searchParams.get('v') || '';
+const dato = f => 'dati/' + f + (VER ? '?v=' + VER : '');
 const st = { materia: 'modellazione', modo: null, strade: true, alberi: true, traffico: true, aerea: true, virtuale: false };
 let S, B, Q;                                   // scena.json, quota base, quota strade
 const mondo = new THREE.Group();
@@ -17,10 +20,10 @@ const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 // ------------------------------------------------------------------ caricamento
 async function carica() {
   $('#carica').textContent = 'Carico il modello…';
-  S = await (await fetch('dati/scena.json')).json();
+  S = await (await fetch(dato('scena.json'))).json();
   B = S.base; Q = S.quota_strade;
   const gl = new GLTFLoader();
-  const [ctx, cas, str] = await Promise.all(['dati/contesto.glb', 'dati/caserma.glb', 'dati/strade.glb'].map(u => gl.loadAsync(u)));
+  const [ctx, cas, str] = await Promise.all(['contesto.glb', 'caserma.glb', 'strade.glb'].map(u => gl.loadAsync(dato(u))));
   costruisci(ctx.scene, cas.scene, str.scene);
   $('#carica').textContent = '';
 }
@@ -33,9 +36,9 @@ function creaStrade(glb) {
   glb.traverse(o => {
     if (!o.isMesh) return;
     const nome = Object.keys(coloriStrade).find(k => (o.name + ' ' + (o.parent?.name || '')).includes(k)) || 'carreggiata';
-    o.geometry.computeVertexNormals();
-    const m = new THREE.Mesh(o.geometry, new THREE.MeshStandardMaterial({ color: coloriStrade[nome], roughness: nome === 'carreggiata' ? .85 : .95 }));
-    o.updateWorldMatrix(true, false); m.applyMatrix4(o.matrixWorld); m.receiveShadow = true; m.name = nome; g.add(m);
+    o.updateWorldMatrix(true, false); const geo = o.geometry.clone().applyMatrix4(o.matrixWorld); geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, rivela(new THREE.MeshStandardMaterial({ color: coloriStrade[nome], roughness: nome === 'carreggiata' ? .85 : .95 })));
+    m.receiveShadow = true; m.name = nome; g.add(m);
   });
   // mezzeria tratteggiata bianca sulle strade a doppio senso (3 m di tratto, 3 m di vuoto)
   const pezzi = [], N = S.rete.nodi;
@@ -48,7 +51,7 @@ function creaStrade(glb) {
       q.translate(x0 + ux * (t + 1.5), Q + .12, -(y0 + uy * (t + 1.5))); pezzi.push(q);
     }
   }
-  if (pezzi.length) { const r = new THREE.Mesh(mergeGeometries(pezzi), new THREE.MeshStandardMaterial({ color: 0xeeeeea, roughness: .8 })); r.name = 'mezzeria'; g.add(r); }
+  if (pezzi.length) { const r = new THREE.Mesh(mergeGeometries(pezzi), rivela(new THREE.MeshStandardMaterial({ color: 0xeeeeea, roughness: .8 }))); r.name = 'mezzeria'; g.add(r); }
   return g;
 }
 
@@ -62,14 +65,14 @@ function costruisci(ctx, cas, str) {
     const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry; g.computeVertexNormals();
     const m = new THREE.Mesh(g, occlusore); m.renderOrder = -1; o.updateWorldMatrix(true, false); m.applyMatrix4(o.matrixWorld); plastico.add(m);
   }
-  mondo.add(plastico, creaStrade(str));
+  mondo.add(plastico, creaStrade(str), creaCampi(), ...creaIntro(ctx));
 
   sole = new THREE.DirectionalLight(0xffffff, 2.2);
   sole.position.set(S.W * .2, 600, S.H * .1); sole.target.position.set(S.W / 2, 0, -S.H / 2);
   mondo.add(sole, sole.target, new THREE.HemisphereLight(0xdfeeff, 0x6b6250, 1.3));
 
   parti.modellazione = new THREE.Group();
-  parti.modellazione.add(creaAlberi(), creaTraffico(), creaCaserma(cas));
+  parti.modellazione.add(creaAlberi(), creaTraffico(), creaDehors(), creaArredi(), creaCaserma(cas));
   parti.geomatica = new THREE.Group();
   parti.informatica = new THREE.Group();
   mondo.add(parti.modellazione, parti.geomatica, parti.informatica);
@@ -213,10 +216,11 @@ function scatola(l, h, w, y0 = 0) { const b = new THREE.BoxGeometry(l, h, w); b.
 function creaTraffico() {
   const g = new THREE.Group(); g.name = 'traffico';
   const N = S.rete.nodi, uscite = N.map(() => []);
-  for (const [a, b, s, k] of S.rete.archi) {
+  S.rete.archi.forEach(([a, b, s, k], i) => {
+    if (S.rete.ok && !S.rete.ok[i]) return;          // tratti fuori dalla carreggiata (strade_ar.py)
     if (s >= 0) uscite[a].push({ a, b, doppio: s === 0, k });
     if (s <= 0) uscite[b].push({ a: b, b: a, doppio: s === 0, k });
-  }
+  });
   const archi = uscite.flat();
   const E = 1.35;                                                      // veicoli un po' più grandi del vero, per leggerli
   const tipi = ['berlina', 'utilitaria', 'SUV'];
@@ -233,7 +237,7 @@ function creaTraffico() {
     veicoli.push({ tipo: 'auto', mesh: mm, i: idx, e, t: rnd() * lung(e), v: 7 + rnd() * 5, uscite, k: E });
   }
   // bus e tram GTT sulle loro linee, avanti e indietro
-  const linee = S.linee;
+  const linee = S.linee.filter(l => l.ok !== 0);
   const mb = istanze(modelloBus(12, 2.55, 3.1), linee.length, new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: .4, metalness: .2 }));
   const mt = istanze(modelloBus(28, 2.4, 3.4), linee.length, new THREE.MeshStandardMaterial({ color: 0xe8762c, roughness: .4, metalness: .2 }));
   [...mb, ...mt].forEach(x => { x.count = 0; g.add(x); });
@@ -281,6 +285,132 @@ function muoviTraffico(dt) {
     }
   }
   for (const v of veicoli) for (const m of v.mesh) m.instanceMatrix.needsUpdate = true;
+}
+
+// ------------------------------------------------------------------ cortile di COMALA: tavoli da picnic e persone sedute
+// Come nelle foto iPhone del sopralluogo (30/09): fila di tavoli da picnic in legno perpendicolari alla facciata che dà
+// sui campi, studenti seduti uno di fronte all'altro (persone_ar.py). Tutto instanziato, 1,4 volte il vero.
+function asta(a, b, r, seg = 6) {                       // cilindro tra due punti
+  const A = new THREE.Vector3(...a), Bv = new THREE.Vector3(...b), d = Bv.clone().sub(A), L = d.length();
+  const g = new THREE.CylinderGeometry(r, r, L, seg, 1); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(_y, d.normalize()));
+  const m = A.add(Bv).multiplyScalar(.5); g.translate(m.x, m.y, m.z); return g.toNonIndexed();
+}
+function blocco(l, h, w, x, y, z) { const g = new THREE.BoxGeometry(l, h, w); g.translate(x, y, z); return g.toNonIndexed(); }
+function unisci(parti) { const g = mergeGeometries(parti.map(p => { p.deleteAttribute('uv'); return p; })); g.computeVertexNormals(); return g; }
+function tavoloPicnic() {                               // asse lungo su +x, 1,80 x 0,72 m, panche a 0,62 m dall'asse
+  const p = [blocco(1.8, .05, .72, 0, .75, 0), blocco(1.8, .05, .26, 0, .45, .62), blocco(1.8, .05, .26, 0, .45, -.62)];
+  for (const x of [-.65, .65]) {
+    p.push(asta([x, 0, .72], [x, .74, .12], .035), asta([x, 0, -.72], [x, .74, -.12], .035), blocco(.06, .05, 1.5, x, .4, 0));
+  }
+  return unisci(p);
+}
+function personaSeduta() {                              // guarda +x, seduta su una panca alta 0,45 m
+  const maglia = [], pantaloni = [], pelle = [], capelli = [];
+  const busto = new THREE.CapsuleGeometry(.16, .3, 3, 8); busto.scale(.8, 1, 1.12); busto.translate(-.03, .8, 0); maglia.push(busto.toNonIndexed());
+  for (const z of [-.1, .1]) {
+    pantaloni.push(asta([-.02, .52, z], [.42, .54, z * 1.1], .078), asta([.44, .52, z * 1.1], [.47, .07, z * 1.1], .06));
+    capelli.push(blocco(.24, .07, .1, .52, .035, z * 1.1));                       // scarpe
+    maglia.push(asta([-.02, .99, z * 2.1], [.17, .8, z * 2.4], .055));
+    pelle.push(asta([.17, .8, z * 2.4], [.44, .79, z * 1.5], .045));
+  }
+  const testa = new THREE.SphereGeometry(.105, 10, 8); testa.translate(0, 1.21, 0); pelle.push(testa.toNonIndexed());
+  pelle.push(asta([-.01, 1.02, 0], [0, 1.12, 0], .05));
+  const ch = new THREE.SphereGeometry(.112, 10, 6, 0, Math.PI * 2, 0, Math.PI * .55); ch.rotateZ(.35); ch.translate(-.012, 1.215, 0); capelli.push(ch.toNonIndexed());
+  return [maglia, pantaloni, pelle, capelli].map(unisci);
+}
+function creaDehors() {
+  const g = new THREE.Group(); g.name = 'dehors';
+  const D = S.dehors; if (!D) return g;
+  const E = 1.4, sc = new THREE.Vector3(E, E, E), c = new THREE.Color();
+  const posa = (mesh, i, x, y, r) => { _p.set(x, B, -y); _q.setFromAxisAngle(_y, r); mesh.setMatrixAt(i, _m.compose(_p, _q, sc)); };
+  const tav = new THREE.InstancedMesh(tavoloPicnic(), new THREE.MeshStandardMaterial({ color: 0x8e5a2e, roughness: .75 }), D.tavoli.length);
+  D.tavoli.forEach(([x, y, r], i) => posa(tav, i, x, y, r));
+  const tinte = [[0xf2f0ec, 0x222326, 0x2b3d5e, 0xb02a2a, 0x8a8d91, 0xc9b48f, 0x4c6b45, 0x8fb2d6, 0xe6e3dc],
+                 [0x3b4f72, 0x1f1f22, 0xb8a684, 0x5b5e63, 0x2f3f5c, 0x34363a],
+                 [0xf1c7a5, 0xe5b48f, 0xc68a62, 0x8d5a3b, 0xf3d2b8],
+                 [0x2a1d14, 0x4a3020, 0x141414, 0x8a6a3a, 0x6b4a2b, 0x2a1d14]];
+  const geo = personaSeduta(), n = D.persone.length;
+  const mesh = geo.map(gg => new THREE.InstancedMesh(gg, new THREE.MeshStandardMaterial({ roughness: .85 }), n));
+  D.persone.forEach(([x, y, r], i) => mesh.forEach((m, j) => { posa(m, i, x, y, r); m.setColorAt(i, c.set(tinte[j][(rnd() * tinte[j].length) | 0])); }));
+  g.add(tav, ...mesh);
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  return g;
+}
+
+// ------------------------------------------------------------------ campi da calcio e terminal bus (arredi_ar.py)
+// Dati del modello urbano Revit: campi con le linee bianche, porte, pali della luce; terminal bus davanti al
+// Palazzo di Giustizia con stalli, paline, panchine, lampioni e pullman in sosta.
+function lineeCampo(L, Bc) {                            // segnature nel sistema del campo (x lungo, y largo), linee larghe 0,3 m
+  const w = .3, p = [];
+  const seg = (x0, y0, x1, y1) => { const l = Math.hypot(x1 - x0, y1 - y0); const q = new THREE.PlaneGeometry(l + w, w); q.rotateZ(Math.atan2(y1 - y0, x1 - x0)); q.translate((x0 + x1) / 2, (y0 + y1) / 2, 0); p.push(q); };
+  const ret = (x0, y0, x1, y1) => { seg(x0, y0, x1, y0); seg(x1, y0, x1, y1); seg(x1, y1, x0, y1); seg(x0, y1, x0, y0); };
+  const l2 = L / 2, b2 = Bc / 2;
+  ret(-l2, -b2, l2, b2); seg(0, -b2, 0, b2);
+  const rc = Math.min(9.15, Bc * .15); p.push(new THREE.RingGeometry(rc - w / 2, rc + w / 2, 40)); p.push(new THREE.CircleGeometry(.4, 10));
+  const da = Math.min(16.5, L * .16), la = Math.min(40.3, Bc * .66), dp = Math.min(5.5, L * .055), lp = Math.min(18.3, Bc * .3);
+  for (const s of [-1, 1]) {
+    const x = s * l2; ret(x, -la / 2, x - s * da, la / 2);
+    if (L > 50) ret(x, -lp / 2, x - s * dp, lp / 2);
+    const dr = Math.min(11, L * .11); const k = new THREE.CircleGeometry(.35, 8); k.translate(x - s * dr, 0, 0); p.push(k);
+  }
+  const g = mergeGeometries(p.map(q => { q.deleteAttribute('uv'); return q.index ? q.toNonIndexed() : q; }));
+  g.rotateX(-Math.PI / 2); return g;               // piano x,y -> x,-z (y del campo = y del plastico)
+}
+function creaCampi() {
+  const g = new THREE.Group(); g.name = 'campi';
+  const A = S.arredi; if (!A) return g;
+  const erba = [], linee = [];
+  for (const c of A.campi) {
+    const e = new THREE.PlaneGeometry(c.L + 3, c.B + 3); e.deleteAttribute('uv'); e.rotateX(-Math.PI / 2); e.rotateY(c.a); e.translate(c.c[0], B + .04, -c.c[1]); erba.push(e);
+    const l = lineeCampo(c.L, c.B); l.rotateY(c.a); l.translate(c.c[0], B + .09, -c.c[1]); linee.push(l);
+  }
+  const me = new THREE.Mesh(mergeGeometries(erba), rivela(new THREE.MeshStandardMaterial({ color: 0x4d8a3f, roughness: .95 })));
+  const ml = new THREE.Mesh(mergeGeometries(linee), rivela(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .7, emissive: 0x333333 })));
+  me.receiveShadow = ml.receiveShadow = true;
+  // stalli del terminal bus: rettangoli gialli 3,50 x 15,00 m sulla carreggiata
+  const st = [];
+  for (const s of A.stalli) {
+    const q = new THREE.Shape(); q.moveTo(-7.5, -1.75); q.lineTo(7.5, -1.75); q.lineTo(7.5, 1.75); q.lineTo(-7.5, 1.75); q.lineTo(-7.5, -1.75);
+    const h = new THREE.Path(); h.moveTo(-7.2, -1.45); h.lineTo(-7.2, 1.45); h.lineTo(7.2, 1.45); h.lineTo(7.2, -1.45); h.lineTo(-7.2, -1.45); q.holes.push(h);
+    const gg = new THREE.ShapeGeometry(q); gg.deleteAttribute('uv'); gg.rotateX(-Math.PI / 2); gg.rotateY(s.a); gg.translate(s.c[0], Q + .14, -s.c[1]); st.push(gg.index ? gg.toNonIndexed() : gg);
+  }
+  g.add(me, ml);
+  if (st.length) { const ms = new THREE.Mesh(mergeGeometries(st), rivela(new THREE.MeshStandardMaterial({ color: 0xf2c230, roughness: .7 }))); ms.receiveShadow = true; g.add(ms); }
+  return g;
+}
+function creaArredi() {
+  const g = new THREE.Group(); g.name = 'arredi';
+  const A = S.arredi; if (!A) return g;
+  const uno = new THREE.Vector3(1, 1, 1);
+  const posa = (mesh, i, x, y, r, z = B, k = 1) => { _p.set(x, z, -y); _q.setFromAxisAngle(_y, r); mesh.setMatrixAt(i, _m.compose(_p, _q, _s.setScalar(k))); };
+  const inst = (geo, mat, lista, f) => { const m = new THREE.InstancedMesh(geo, mat, lista.length); lista.forEach((v, i) => f(m, i, v)); g.add(m); return m; };
+  const bianco = new THREE.MeshStandardMaterial({ color: 0xf4f4f2, roughness: .5 });
+  const metallo = new THREE.MeshStandardMaterial({ color: 0x7d8288, roughness: .45, metalness: .6 });
+  // porte da calcio (palo 0,12 m, larghezza e altezza dal modello), aperte verso l'esterno del campo
+  for (const [l, h] of [...new Set(A.porte.map(p => p.l + '|' + p.h))].map(s => s.split('|').map(Number))) {
+    const r = .07, geo = unisci([asta([0, 0, -l / 2], [0, h, -l / 2], r), asta([0, 0, l / 2], [0, h, l / 2], r), asta([0, h, -l / 2], [0, h, l / 2], r),
+      asta([0, h, -l / 2], [-1, 0, -l / 2], r * .6), asta([0, h, l / 2], [-1, 0, l / 2], r * .6), asta([-1, 0, -l / 2], [-1, 0, l / 2], r * .6)]);
+    inst(geo, bianco, A.porte.filter(p => p.l === l && p.h === h), (m, i, p) => posa(m, i, p.xy[0], p.xy[1], p.a, B, 1.3));
+  }
+  // pali della luce dei campi (16 m, proiettore rivolto al centro del campo più vicino)
+  const vicino = xy => A.campi.reduce((a, c) => Math.hypot(c.c[0] - xy[0], c.c[1] - xy[1]) < Math.hypot(a.c[0] - xy[0], a.c[1] - xy[1]) ? c : a);
+  const palo = unisci([asta([0, 0, 0], [0, 16, 0], .16), blocco(.3, .3, 1.6, .25, 16.1, 0)]);
+  const fari = unisci([(() => { const b = new THREE.BoxGeometry(.12, .9, 1.5); b.rotateZ(-.6); b.translate(.45, 16, 0); return b.toNonIndexed(); })()]);
+  const fr = (m, i, xy) => { const c = vicino(xy); posa(m, i, xy[0], xy[1], Math.atan2(c.c[1] - xy[1], c.c[0] - xy[0])); };
+  inst(palo, metallo, A.pali, fr);
+  inst(fari, new THREE.MeshStandardMaterial({ color: 0xfffbe8, emissive: 0xfff3c4, emissiveIntensity: .9 }), A.pali, fr);
+  // terminal bus: paline con il numero dello stallo, panchine, lampioni, pullman in sosta
+  inst(unisci([asta([0, 0, 0], [0, 2.9, 0], .04), blocco(.05, .45, .45, 0, 2.6, 0)]), metallo, A.paline, (m, i, p) => posa(m, i, p.xy[0], p.xy[1], p.a, B, 1.3));
+  inst(unisci([blocco(.45, .05, 1.8, 0, .45, 0), blocco(.05, .4, 1.8, -.2, .68, 0), blocco(.4, .45, .06, 0, .22, -.8), blocco(.4, .45, .06, 0, .22, .8)]),
+       new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: .8 }), A.panchine, (m, i, p) => posa(m, i, p.xy[0], p.xy[1], p.a, B, 1.3));
+  inst(unisci([asta([0, 0, 0], [0, 5.5, 0], .07), blocco(.4, .55, .4, 0, 5.75, 0)]), new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: .6, metalness: .4 }),
+       A.lampioni, (m, i, xy) => posa(m, i, xy[0], xy[1], 0, B, 1.3));
+  if (A.pullman.length) {
+    const mod = modelloBus(12, 2.55, 3.6), mm = istanze(mod, A.pullman.length, new THREE.MeshStandardMaterial({ color: 0x5aa72f, roughness: .35, metalness: .3 }));
+    A.pullman.forEach((b, i) => mm.forEach(m => posa(m, i, b.xy[0], b.xy[1], b.a, Q, 1.1))); g.add(...mm);
+  }
+  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return g;
 }
 
 // ------------------------------------------------------------------ sollevamento (materiali veri, fascio di luce tenue)
@@ -340,7 +470,7 @@ async function caricaNuvole() {
     const info = $('#stato span');
     const leggi = async (f, n) => {
       info.textContent = 'Scarico la nuvola di punti…';
-      const buf = await (await fetch('dati/' + f)).arrayBuffer();
+      const buf = await (await fetch(dato(f))).arrayBuffer();
       const q = new Uint16Array(buf, 0, n * 3), col = new Uint8Array(buf, n * 6, n * 3), p = S.nuvole.passo;
       const pos = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) { pos[3 * i] = q[3 * i] * p; pos[3 * i + 1] = q[3 * i + 2] * p; pos[3 * i + 2] = -q[3 * i + 1] * p; }
@@ -403,11 +533,61 @@ function scansione(mat) {                // i punti oltre la linea di scansione 
   return mat;
 }
 function applicaEntrata() {
-  const e = ease(entrata.t), m = entrata.m;
+  const e = ease(Math.max(0, entrata.t)), m = entrata.m;
   parti.modellazione.scale.y = m === 'modellazione' ? Math.max(.001, e) : 1;
   scanU.lim.value = m === 'geomatica' ? -10 + e * (S.W + 20) : 1e6;
   $('#info').style.opacity = m === 'informatica' ? e : 1;
   $('#info').style.transform = m === 'informatica' ? `translate(-50%, ${-50 + (1 - e) * 12}%)` : '';
+}
+
+// ------------------------------------------------------------------ animazione d'ingresso
+// Quando il plastico viene agganciato (o si apre il modello virtuale): un'onda parte dal centro, accende gli
+// spigoli degli edifici in ciano e colora le strade al suo passaggio; poi entra la materia scelta.
+const introU = { r: { value: 1e6 }, c: { value: new THREE.Vector2() }, a: { value: 0 } };
+const intro = { t: 1, dur: 2.4 };
+function rivela(mat) {                  // il materiale compare solo dentro il raggio dell'onda, con un bordo luminoso
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uR = introU.r; sh.uniforms.uC = introU.c;
+    sh.vertexShader = 'varying vec2 vPi;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvPi = position.xz;');
+    sh.fragmentShader = 'uniform float uR; uniform vec2 uC; varying vec2 vPi;\n' + sh.fragmentShader
+      .replace('void main() {', 'void main() {\nfloat dI = distance(vPi, uC); if (dI > uR) discard;')
+      .replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(gl_FragColor.rgb, vec3(.37,.91,1.), smoothstep(14., 0., uR - dI) * .85);');
+  };
+  return mat;
+}
+let spigoli, anello;
+function creaIntro(ctx) {
+  const geos = [];
+  ctx.traverse(o => { if (o.isMesh) { o.updateWorldMatrix(true, false); geos.push(new THREE.EdgesGeometry(o.geometry.clone().applyMatrix4(o.matrixWorld), 30)); } });
+  const mat = new THREE.ShaderMaterial({
+    uniforms: { uR: introU.r, uC: introU.c, uA: introU.a }, transparent: true, depthWrite: false,
+    vertexShader: 'varying vec3 vP; void main(){ vP = position; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+    fragmentShader: `uniform float uR, uA; uniform vec2 uC; varying vec3 vP;
+      void main(){ float d = uR - distance(vP.xz, uC); if (d < 0.) discard;
+        float fronte = smoothstep(40., 0., d), alto = .5 + .5 * smoothstep(0., 30., vP.y);
+        gl_FragColor = vec4(mix(vec3(.05,.62,.8), vec3(.55,.95,1.), fronte), (fronte * .7 + .3) * uA * alto); }`
+  });
+  spigoli = new THREE.LineSegments(mergeGeometries(geos.map(g => { g.deleteAttribute('normal'); g.deleteAttribute('uv'); return g; }).filter(g => g.attributes.position.count)), mat);
+  spigoli.frustumCulled = false; spigoli.renderOrder = 5; spigoli.visible = false;
+  anello = new THREE.Mesh(new THREE.RingGeometry(.96, 1, 128), new THREE.MeshBasicMaterial({ color: 0x19b8de, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+  anello.rotation.x = -Math.PI / 2; anello.renderOrder = 6; anello.visible = false;
+  return [spigoli, anello];
+}
+function avviaIntro() {
+  intro.t = 0; introU.c.value.set(S.W / 2, -S.H / 2); introU.r.value = 0;
+  spigoli.visible = anello.visible = true;
+  entrata.t = -.45;                       // la materia entra mentre l'onda sta finendo
+}
+const introRmax = () => Math.hypot(S.W, S.H) / 2 + 30;
+function animaIntro(dt) {
+  if (intro.t >= 1) return;
+  intro.t = Math.min(1, intro.t + dt / intro.dur);
+  const k = Math.min(1, intro.t / .75), R = ease(k) * introRmax();
+  introU.r.value = intro.t >= 1 ? 1e6 : R;
+  introU.a.value = intro.t < .75 ? 1 : 1 - (intro.t - .75) / .25;
+  anello.position.set(S.W / 2, S.base + .3, -S.H / 2); anello.scale.setScalar(Math.max(.01, R));
+  anello.material.opacity = (1 - k) * .9;
+  if (intro.t >= 1) spigoli.visible = anello.visible = false;
 }
 
 // ------------------------------------------------------------------ materie e opzioni
@@ -453,10 +633,10 @@ function suggerisci() {
 
 // ------------------------------------------------------------------ sollevamento, rotazione, esploso
 function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.fascio.visible = true;
-  $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1;
+  $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0;
   if (o === cas) bordiVisibili(true); $('#pannello').hidden = false; $('#riga-esploso').hidden = o !== cas; aggiornaAzione(); }
 function abbassa(o) { o.su = false; $('#pannello').hidden = true; $('#esploso').value = 0; aggiornaAzione(); }
-$('#ruota').oninput = e => { const o = attivo(); if (o) o.rot = +e.target.value * Math.PI / 180; };
+$('#ruota').oninput = e => { const o = attivo(); if (o) { o.rot = +e.target.value * Math.PI / 180; o.vel = 0; } };
 $('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value; };
 // pulsante «Solleva …» tra le opzioni, così non serve centrare il tocco sull'oggetto
 function aggiornaAzione() {
@@ -471,6 +651,7 @@ function chipAzione() {
   op.append(b); aggiornaAzione();
 }
 $('#giu').onclick = () => sollevabili.forEach(o => o.su && abbassa(o));
+const _dx = new THREE.Vector3(), _qm = new THREE.Quaternion(), _qy = new THREE.Quaternion();
 function animaSollevabili(dt) {
   const esp = +$('#esploso').value;
   for (const o of sollevabili) {
@@ -479,7 +660,14 @@ function animaSollevabili(dt) {
     o.pivot.position.y = e * o.alza;
     const sc = 1 + e * (o.scala * o.zoom - 1);
     o.pivot.scale.setScalar(sc);
-    o.pivot.rotation.y = o.rot * e;
+    if (o.su && !dita.size && Math.abs(o.vel || 0) > .01) {        // inerzia dopo il gesto
+      o.rot += o.vel * dt; o.vel *= Math.pow(.04, dt); aggiornaCursori(o);
+    }
+    // inclinazione attorno all'asse orizzontale che va da sinistra a destra sullo schermo
+    _dx.set(1, 0, 0).applyQuaternion(camera.quaternion);
+    mondo.getWorldQuaternion(_qm).invert(); _dx.applyQuaternion(_qm); _dx.y = 0;
+    if (_dx.lengthSq() < 1e-6) _dx.set(1, 0, 0); _dx.normalize();
+    o.pivot.quaternion.setFromAxisAngle(_dx, (o.tilt || 0) * e).multiply(_qy.setFromAxisAngle(_y, o.rot * e));
     o.fascio.scale.set(1, Math.max(.001, e * o.alza), 1);
     o.fascio.visible = o.k > 0;
     if (o.su || o.k > 0) holoU.a.value = e;
@@ -489,13 +677,13 @@ function animaSollevabili(dt) {
       if (o.k === 0 && !o.su) bordiVisibili(false);
     }
     if (o === nuvF) { o.contenuto.visible = o.k > 0; o.punti.material.size = o.punti.userData.dim * (1 + e * .4) * (st.modo === 'ar' ? 1 / S.marker[0].lato : 1); }
-    if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; }
+    if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0; }
   }
 }
 
 // ------------------------------------------------------------------ tocchi
 const ray = new THREE.Raycaster(); ray.params.Points.threshold = .5;
-const dita = new Map(); let partenza = null, pizzico = null;
+const dita = new Map(); let partenza = null;
 function suTocco(x, y) {
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), camera);
@@ -509,35 +697,66 @@ function suTocco(x, y) {
   return false;
 }
 function attivo() { return sollevabili.find(o => o.su); }
+// Tocchi sull'oggetto sollevato (pensati per telefono e iPad):
+//  un dito  -> ruota (di lato) e inclina (su e giù), con un po' di inerzia quando si lascia;
+//  due dita -> girano l'oggetto come una manopola e lo ingrandiscono col pizzico.
+// Nel modello virtuale, se il tocco parte fuori dall'oggetto si muove la vista (orbita, pizzico = zoom).
+function toccaOggetto(o, x, y) {         // il dito prende l'oggetto se lo tocca, con 24 px di tolleranza
+  const r = renderer.domElement.getBoundingClientRect(), v = new THREE.Vector2();
+  for (const [ox, oy] of [[0, 0], [24, 0], [-24, 0], [0, 24], [0, -24]]) {
+    v.set(((x + ox - r.left) / r.width) * 2 - 1, -((y + oy - r.top) / r.height) * 2 + 1); ray.setFromCamera(v, camera);
+    if (ray.intersectObject(o.pivot, true).some(h => (h.object.isMesh || h.object.isPoints) && h.object.visible)) return true;
+  }
+  return false;
+}
+const gesto = { oggetto: false, ang: 0, dist: 0 };
+const angDita = () => { const [a, b] = [...dita.values()]; return Math.atan2(b.y - a.y, b.x - a.x); };
+const distDita = () => { const [a, b] = [...dita.values()]; return Math.hypot(b.x - a.x, b.y - a.y); };
+function aggiornaCursori(o) {
+  const g = THREE.MathUtils.euclideanModulo(o.rot + Math.PI, Math.PI * 2) - Math.PI;
+  $('#ruota').value = Math.round(g * 180 / Math.PI); $('#zoom').value = o.zoom;
+}
 function eventi(el) {
   el.addEventListener('pointerdown', e => {
     dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (dita.size === 1) partenza = { x: e.clientX, y: e.clientY, t: performance.now() };
-    if (attivo() && controls) controls.enabled = false;
+    const o = attivo();
+    if (dita.size === 1) {
+      partenza = { x: e.clientX, y: e.clientY, t: performance.now() };
+      gesto.oggetto = !!o && (st.modo === 'ar' || toccaOggetto(o, e.clientX, e.clientY));
+      if (o) o.vel = 0;
+    }
+    if (dita.size === 2 && gesto.oggetto) { gesto.ang = angDita(); gesto.dist = distDita(); }
+    if (gesto.oggetto && controls) controls.enabled = false;
   });
   el.addEventListener('pointermove', e => {
     if (!dita.has(e.pointerId)) return;
     const prec = dita.get(e.pointerId); dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    const o = attivo(); if (!o) return;
-    if (dita.size !== 1) return;                       // niente pizzico: la dimensione si cambia col cursore
-    const dx = e.clientX - prec.x, dy = e.clientY - prec.y;
-    if (Math.abs(dx) > Math.abs(dy)) {
-      o.rot = THREE.MathUtils.clamp(o.rot + dx * .01, -Math.PI, Math.PI);
-      $('#ruota').value = Math.round(o.rot * 180 / Math.PI);
+    const o = attivo(); if (!o || !gesto.oggetto) return;
+    if (dita.size === 1) {
+      const dx = e.clientX - prec.x, dy = e.clientY - prec.y, k = 6 / Math.max(innerWidth, 600);   // stesso gesto, stessa rotazione su ogni schermo
+      o.rot += dx * k; o.vel = dx * k / Math.max(e.timeStamp - (prec.t || e.timeStamp - 16), 8) * 1000;
+      o.tilt = THREE.MathUtils.clamp((o.tilt || 0) + dy * k, -.6, .6);
+      dita.get(e.pointerId).t = e.timeStamp;
+    } else if (dita.size === 2) {
+      const a = angDita(), d = distDita();
+      let da = a - gesto.ang; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
+      o.rot -= da; o.zoom = THREE.MathUtils.clamp(o.zoom * d / (gesto.dist || d), .5, 2.5);
+      gesto.ang = a; gesto.dist = d; o.vel = 0;
     }
+    aggiornaCursori(o);
   });
   const fine = e => {
     dita.delete(e.pointerId);
     if (partenza && dita.size === 0 && Math.hypot(e.clientX - partenza.x, e.clientY - partenza.y) < 10 && performance.now() - partenza.t < 450) suTocco(e.clientX, e.clientY);
-    if (dita.size < 2) pizzico = null;
-    if (dita.size === 0 && controls) controls.enabled = true;
+    if (dita.size === 1 && gesto.oggetto) { const o = attivo(); if (o) o.vel = 0; }
+    if (dita.size === 0) { if (controls) controls.enabled = true; gesto.oggetto = false; }
   };
   el.addEventListener('pointerup', fine); el.addEventListener('pointercancel', fine);
-  el.addEventListener('wheel', e => { const o = attivo(); if (o) { o.zoom = THREE.MathUtils.clamp(o.zoom * (e.deltaY < 0 ? 1.08 : .92), .5, 2.5); $('#zoom').value = o.zoom; e.preventDefault(); } }, { passive: false });
+  el.addEventListener('wheel', e => { const o = attivo(); if (o) { o.zoom = THREE.MathUtils.clamp(o.zoom * (e.deltaY < 0 ? 1.08 : .92), .5, 2.5); $('#zoom').value = o.zoom; e.preventDefault(); e.stopImmediatePropagation(); } }, { passive: false, capture: true });
 }
 
 function passo(dt = Math.min(orologio.getDelta(), .1)) {
-  if (S) { muoviTraffico(dt); animaSollevabili(dt); if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
+  if (S) { muoviTraffico(dt); animaSollevabili(dt); animaIntro(dt); if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
 }
 
 // ------------------------------------------------------------------ realtà aumentata (MindAR, marker intorno al plastico)
@@ -609,7 +828,7 @@ async function avviaAR() {
         P.lerp(pm, a); Q.slerp(qm, a); K.lerp(km, a);
       }
       perso = 0; tPerso = performance.now();
-      if (!agganciato) { agganciato = true; $('#stato').classList.add('ok'); suggerisci(); entrata.t = 0; }
+      if (!agganciato) { agganciato = true; $('#stato').classList.add('ok'); suggerisci(); avviaIntro(); }
     } else perso++;
     // senza marker: con il giroscopio il modello resta fermo per 8 s, senza giroscopio per circa 1 s
     const tieni = conGiro ? performance.now() - tPerso < 8000 : perso < 45;
@@ -679,6 +898,16 @@ function chipVirtuali() {                // pulsanti propri del modello virtuale
     b.onclick = () => { volo.da.copy(camera.position); volo.t = 0; }; op.querySelector('[data-k=giro]').after(b);
   }
 }
+function mostraGesti() {             // promemoria dei gesti, sparisce da solo o al primo tocco
+  const d = document.createElement('div'); d.id = 'gesti';
+  const touch = matchMedia('(pointer: coarse)').matches;
+  d.innerHTML = touch
+    ? '<b>Un dito</b> ruota la vista · <b>due dita</b> spostano · <b>pizzico</b> zoom<br><b>Tocca la caserma</b> per sollevarla: poi un dito la gira, due dita la ruotano e la ingrandiscono'
+    : '<b>Trascina</b> per ruotare · <b>tasto destro</b> per spostare · <b>rotella</b> per lo zoom<br><b>Clic sulla caserma</b> per sollevarla: poi trascina per girarla, rotella per ingrandirla';
+  $('#hud').append(d);
+  const via = () => { d.classList.add('via'); setTimeout(() => d.remove(), 600); };
+  setTimeout(via, 7000); addEventListener('pointerdown', via, { once: true });
+}
 const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ingresso della camera, come avvicinarsi al tavolo
 function avviaAnteprima() {
   st.modo = 'anteprima';
@@ -693,7 +922,12 @@ function avviaAnteprima() {
   const centro = new THREE.Vector3(S.W / 2, 0, -S.H / 2);
   controls = new OrbitControls(camera, renderer.domElement); controls.target.copy(centro);
   controls.enableDamping = true; controls.dampingFactor = .08; controls.autoRotateSpeed = .7;
-  controls.minDistance = 180; controls.maxDistance = 2200; controls.maxPolarAngle = Math.PI * .47;
+  controls.minDistance = 15; controls.maxDistance = 2200; controls.maxPolarAngle = Math.PI * .47;
+  // gesti come nelle app 3D più diffuse: un dito/sinistro ruota, due dita/destro sposta, pizzico/rotella zoom verso il punto
+  controls.zoomToCursor = true; controls.screenSpacePanning = false; controls.rotateSpeed = .6; controls.zoomSpeed = 1.1;
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
+  controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+  setTimeout(mostraGesti, 3400);
   volo.a.set(S.W * .5, 330, 160); volo.da.set(S.W * 1.6, 1500, 1500); volo.t = 0;
   camera.position.copy(volo.da); controls.update();
 
@@ -725,7 +959,7 @@ function avviaAnteprima() {
   // i pulsanti delle materie in basso tolgono le opzioni: le rimetto
   const imposta0 = impostaMateria; window.__ar.impostaMateria = m => { imposta0(m); chipVirtuali(); };
   document.querySelectorAll('#materie button').forEach(b => b.onclick = () => { if (tour.attivo) avviaGiro(false); imposta0(b.dataset.materia); chipVirtuali(); });
-  chipVirtuali();
+  chipVirtuali(); setTimeout(avviaIntro, 900);
   renderer.setAnimationLoop(() => {
     const dt = Math.min(orologio.getDelta(), .1);
     if (volo.t < 1) { volo.t = Math.min(1, volo.t + dt / 2.6); camera.position.lerpVectors(volo.da, volo.a, ease(volo.t)); controls.target.copy(centro); }
