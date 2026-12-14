@@ -690,6 +690,12 @@ function aggiornaAzione() {
   const b = $('#opzioni [data-k=azione]'); if (!b) return;
   const o = st.materia === 'modellazione' ? cas : nuvF;
   b.textContent = (o?.su && !o.ricompatta ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'la caserma con la nuvola della facciata');
+  // con l'oggetto sollevato compare «Isola …»: la vista a pagina intera solo dell'oggetto
+  let i = $('#opzioni [data-k=isola]');
+  if (o?.su && !o.ricompatta) {
+    if (!i) { i = document.createElement('button'); i.dataset.k = 'isola'; i.className = 'azione'; i.onclick = () => apriIsola(attivo()); b.after(i); }
+    i.textContent = o === cas ? 'Isola la caserma' : 'Isola la facciata';
+  } else if (i) i.remove();
 }
 function chipAzione() {
   const op = $('#opzioni'); if (op.querySelector('[data-k=azione]')) return;
@@ -731,6 +737,25 @@ function animaSollevabili(dt) {
     if (o === nuvF) { o.contenuto.visible = o.k > 0; o.punti.material.size = o.punti.userData.dim * (1 + e * .4) * (st.modo === 'ar' ? 1 / S.marker[0].lato : 1); }
     if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0; }
   }
+  // modello virtuale: con un oggetto sollevato la vista gira attorno al SUO centro (per la nuvola: il centro della
+  // facciata dell'area 2), non al centro del plastico; lo zoom non sposta più il centro (zoomToCursor spento)
+  if (controls && st.modo === 'anteprima' && !isola.attivo && volo.t >= 1) {
+    const o = sollevabili.find(x => x.su || x.k > 0);
+    if (o) {
+      controls.target.lerp(fuocoDi(o, _f), 1 - Math.exp(-dt * 5)); controls.zoomToCursor = false;
+    } else controls.zoomToCursor = true;
+  }
+}
+const _f = new THREE.Vector3();
+function fuocoDi(o, out) {               // centro dell'oggetto (coordinate del contenuto) portato nel mondo
+  if (!o.fLoc) {
+    o.pivot.updateMatrixWorld(true);
+    const b = o === nuvF ? o.punti.geometry.boundingBox.clone() : new THREE.Box3().setFromObject(o.contenuto)
+      .applyMatrix4(o.contenuto.matrixWorld.clone().invert());
+    o.fLoc = b.getCenter(new THREE.Vector3()); o.rLoc = b.getSize(new THREE.Vector3()).length() / 2;
+  }
+  o.pivot.updateMatrixWorld(true);
+  return out.copy(o.fLoc).applyMatrix4(o.contenuto.matrixWorld);
 }
 
 // ------------------------------------------------------------------ tocchi
@@ -1223,6 +1248,136 @@ function riduciEsploso(r) {
 }
 $('#riduci-esploso').onclick = () => riduciEsploso(!$('#pannello').classList.contains('ridotto'));
 try { if (localStorage.getItem('comala-esploso-ridotto')) riduciEsploso(true); } catch (e) {}
+// ------------------------------------------------------------------ vista isolata (richiesta dell'utente, 14/12)
+// L'oggetto sollevato si apre in una pagina a schermo intero, da solo, con una vista propria che gira attorno al suo
+// centro. Entrata: la vista si avvicina all'oggetto («entra nel COMALA») e la pagina si dissolve sopra; uscita: la vista
+// si allontana e si torna al plastico. Funziona uguale nel modello virtuale e in AR (in AR il plastico resta sotto).
+const isola = { attivo: false, o: null, fase: null, t: 0, el: null, r: null, sc: null, cam: null, ctl: null, gr: null, strati: [],
+                da: new THREE.Vector3(), cen: new THREE.Vector3(), dir: new THREE.Vector3(), R: 1, salva: null, anim: 0 };
+function apriIsola(o) {
+  if (!o || isola.attivo) return;
+  if (typeof tour !== 'undefined' && tour.attivo) avviaGiro(false);
+  isola.attivo = true; isola.o = o; isola.fase = 'entra'; isola.t = 0;
+  fuocoDi(o, _f);
+  const pagina = document.createElement('div'); pagina.id = 'isola';
+  pagina.innerHTML = `<div class="barra"><button class="torna">‹ Torna al plastico</button><span>${o === cas ? 'Caserma · modello LOD 3' : 'Facciata dell’area 2 · nuvola di punti'}</span></div>
+    ${o === cas ? '<label class="esp">Esploso <input type="range" min="0" max="1" step="0.01"></label>' : ''}
+    <p class="aiuto">Un dito gira intorno · pizzico zoom · due dita inclinano</p>`;
+  document.body.append(pagina); isola.el = pagina;
+  // vista propria
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  r.setPixelRatio(Math.min(devicePixelRatio, 2, Math.sqrt(3e6 / (innerWidth * innerHeight)))); r.setSize(innerWidth, innerHeight);
+  r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.localClippingEnabled = true; pagina.prepend(r.domElement); isola.r = r;
+  const sc = new THREE.Scene(); isola.sc = sc;
+  sc.add(new THREE.HemisphereLight(0xffffff, 0x6b6152, 1.5));
+  const l = new THREE.DirectionalLight(0xffffff, 2.3); l.position.set(-.6, 1, .5); sc.add(l);
+  const l2 = new THREE.DirectionalLight(0xbfd8ff, .6); l2.position.set(.7, .3, -.8); sc.add(l2);
+  // contenuto: stesse geometrie dell'oggetto (nessuna copia dei dati), coordinate del modello
+  const gr = new THREE.Group(); isola.gr = gr; isola.strati = [];
+  const bordi = new THREE.LineBasicMaterial({ color: 0x2a2622, transparent: true, opacity: .28 });
+  if (o === cas) {
+    strati.forEach((s, i) => { if (!s) return; const g = new THREE.Group(); g.userData.i = i;
+      s.children.forEach(m => { const n = new THREE.Mesh(m.geometry, m.userData.arch); n.add(new THREE.LineSegments(m.userData.bordi.geometry, bordi)); g.add(n); });
+      gr.add(g); isola.strati.push(g); });
+  } else {
+    // della caserma resta solo il pezzo dietro la facciata (scatola attorno alla nuvola), così non la copre
+    const b = o.punti.geometry.boundingBox.clone().expandByVector(new THREE.Vector3(5, 0, 5)); b.min.y = -1; b.max.y += 3;
+    b.translate(o.fLoc.clone().negate());
+    const piani = [[1, 0, 0, -b.min.x], [-1, 0, 0, b.max.x], [0, 1, 0, -b.min.y], [0, -1, 0, b.max.y], [0, 0, 1, -b.min.z], [0, 0, -1, b.max.z]]
+      .map(([x, y, z, c]) => new THREE.Plane(new THREE.Vector3(x, y, z), c));
+    const neutro = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: .9, flatShading: true, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3,
+      clippingPlanes: piani, side: THREE.DoubleSide });
+    strati.forEach(s => s && s.children.forEach(m => gr.add(new THREE.Mesh(m.geometry, neutro))));
+    gr.add(new THREE.Points(o.punti.geometry, new THREE.PointsMaterial({ size: .22, vertexColors: true })));
+  }
+  gr.position.copy(o.fLoc).negate(); sc.add(gr);                       // centro dell'oggetto = origine della vista
+  const R = Math.max(o.rLoc, 5); isola.R = R;
+  const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, R / 50, R * 40); isola.cam = cam;
+  // stessa direzione da cui lo si guardava: l'entrata è continua
+  const camW = camera.getWorldPosition(new THREE.Vector3()), qm = mondo.getWorldQuaternion(new THREE.Quaternion()).invert();
+  isola.dir.copy(camW).sub(_f).applyQuaternion(qm).normalize(); if (isola.dir.y < .15) { isola.dir.y = .15; isola.dir.normalize(); }
+  if (o === nuvF) {                        // facciata: si parte di fronte alla nuvola (normale al muro, verso l'esterno)
+    const P = o.punti.geometry.attributes.position.array, c = o.fLoc; let xx = 0, zz = 0, xz = 0;
+    for (let i = 0; i < P.length; i += 30) { const dx = P[i] - c.x, dz = P[i + 2] - c.z; xx += dx * dx; zz += dz * dz; xz += dx * dz; }
+    const a = .5 * Math.atan2(2 * xz, xx - zz), n = new THREE.Vector3(-Math.sin(a), 0, Math.cos(a));   // perpendicolare all'asse principale
+    const cc = new THREE.Vector3(S.caserma.centro[0], 0, -S.caserma.centro[1]).sub(c); if (n.dot(cc) > 0) n.negate();
+    isola.dir.copy(n).multiplyScalar(.9).add(new THREE.Vector3(0, .42, 0)).normalize();
+  }
+  isola.dist = R / Math.sin(THREE.MathUtils.degToRad(17.5)) * .72;
+  cam.position.copy(isola.dir).multiplyScalar(isola.dist * 2.4);
+  const ctl = new OrbitControls(cam, r.domElement); isola.ctl = ctl;
+  ctl.enableDamping = true; ctl.dampingFactor = .08; ctl.enablePan = false; ctl.rotateSpeed = .7;
+  ctl.minDistance = R * .35; ctl.maxDistance = R * 5; ctl.minPolarAngle = .05; ctl.maxPolarAngle = Math.PI * .8;
+  ctl.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_ROTATE };
+  ctl.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+  ctl.autoRotateSpeed = .8; ctl.enabled = false;
+  r.domElement.addEventListener('pointerdown', () => { ctl.autoRotate = false; }, { once: true });
+  // comandi della pagina
+  pagina.querySelector('.torna').onclick = chiudiIsola;
+  const esp = pagina.querySelector('.esp input'); if (esp) esp.value = $('#esploso').value;
+  // modello virtuale: la vista principale intanto si avvicina all'oggetto
+  if (st.modo === 'anteprima') {
+    isola.salva = { pos: camera.position.clone(), tgt: controls.target.clone() };
+    isola.da.copy(camera.position); controls.enabled = false;
+  }
+  isola.onResize = () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); };
+  addEventListener('resize', isola.onResize);
+  isola.prima = performance.now();
+  r.setAnimationLoop(passoIsola);
+}
+function chiudiIsola() {
+  if (!isola.attivo || isola.fase === 'esce') return;
+  const esp = isola.el.querySelector('.esp input'); if (esp) $('#esploso').value = esp.value;
+  isola.fase = 'esce'; isola.t = 0; isola.ctl.enabled = false; isola.ctl.autoRotate = false;
+  isola.distUscita = isola.cam.position.length();
+  if (st.modo === 'anteprima') {             // la vista principale riparte da vicino all'oggetto e si allontana
+    mondo.visible = true;
+    const vicino = fuocoDi(isola.o, new THREE.Vector3());
+    const dirW = isola.cam.position.clone().normalize().applyQuaternion(mondo.getWorldQuaternion(new THREE.Quaternion()));
+    isola.da.copy(vicino).addScaledVector(dirW, isola.R * 1.15 * (isola.o.scala || 1));
+    controls.target.copy(vicino); camera.position.copy(isola.da);
+    isola.salva.dir = isola.salva.pos.clone().sub(isola.salva.tgt);
+  }
+}
+function passoIsola() {
+  const ora = performance.now(), dt = Math.min((ora - isola.prima) / 1000, .1); isola.prima = ora;
+  const { cam, ctl, r, sc, el } = isola;
+  if (isola.fase === 'entra') {
+    isola.t = Math.min(1, isola.t + dt / 1.4); const e = ease(isola.t);
+    // la pagina compare nella seconda metà; la sua vista si avvicina da 2,4 a 1 volta la distanza giusta
+    el.style.opacity = THREE.MathUtils.smoothstep(isola.t, .35, .85);
+    cam.position.copy(isola.dir).multiplyScalar(isola.dist * (2.4 - 1.4 * e));
+    if (st.modo === 'anteprima') {          // sotto, la vista del plastico va incontro all'oggetto
+      fuocoDi(isola.o, _f); controls.target.lerp(_f, Math.min(1, e * 1.5));
+      camera.position.lerpVectors(isola.da, _f.clone().add(isola.da.clone().sub(_f).multiplyScalar(.25)), e);
+    }
+    if (isola.t >= 1) { isola.fase = 'dentro'; ctl.enabled = true; ctl.autoRotate = true; if (st.modo === 'anteprima') mondo.visible = false; }
+  } else if (isola.fase === 'esce') {
+    isola.t = Math.min(1, isola.t + dt / 1.2); const e = ease(isola.t);
+    // «esce dal COMALA»: la vista isolata si allontana e svanisce, quella del plastico torna dov'era
+    cam.position.setLength(isola.distUscita * (1 + 1.6 * e));
+    el.style.opacity = 1 - THREE.MathUtils.smoothstep(isola.t, .05, .6);
+    if (st.modo === 'anteprima') {
+      const s = isola.salva; fuocoDi(isola.o, _f);
+      const tgt = _f.clone().lerp(s.tgt, e); controls.target.copy(tgt);
+      const dalla = isola.da.clone().sub(_f), verso = s.dir;
+      const d = THREE.MathUtils.lerp(dalla.length(), verso.length(), e);
+      camera.position.copy(tgt).add(dalla.normalize().lerp(verso.clone().normalize(), e).normalize().multiplyScalar(d));
+    }
+    if (isola.t >= 1) { fineIsola(); return; }
+  }
+  // esploso della caserma nella vista isolata
+  const esp = el.querySelector('.esp input');
+  if (esp) isola.strati.forEach(g => g.position.y = +esp.value * g.userData.i * 10);
+  ctl.update(); r.render(sc, cam);
+}
+function fineIsola() {
+  const r = isola.r; r.setAnimationLoop(null);
+  removeEventListener('resize', isola.onResize);
+  isola.ctl.dispose(); r.dispose(); r.forceContextLoss(); isola.el.remove();          // libera la memoria grafica (iPad)
+  if (st.modo === 'anteprima') { controls.enabled = true; mondo.visible = true; }
+  Object.assign(isola, { attivo: false, o: null, fase: null, el: null, r: null, sc: null, cam: null, ctl: null, gr: null, strati: [] });
+}
 const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ingresso della camera, come avvicinarsi al tavolo
 function avviaAnteprima() {
   st.modo = 'anteprima';
@@ -1306,4 +1461,4 @@ if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
 }
 if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
 ['gesturestart', 'gesturechange', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-window.__ar = { auto, plasticoVirtuale, stimaAllineamento, matCorr, corr, get plastico() { return plastico; }, get renderer() { return renderer; }, THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
+window.__ar = { auto, plasticoVirtuale, stimaAllineamento, matCorr, corr, get plastico() { return plastico; }, get renderer() { return renderer; }, THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)), apriIsola: () => apriIsola(attivo()), chiudiIsola, isola };

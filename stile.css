@@ -118,3 +118,24 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
 #allinea button.fatto { border-color: var(--ciano); }
 @media (min-width:768px) and (pointer:coarse), (min-width:1000px) { #allinea .griglia { grid-template-columns: repeat(4, 60px); } #allinea button { height: 54px; } }
 #allinea button.largo { width: 100%; margin-top: 8px; font-size: 13px; border-color: var(--ciano); }
+
+/* vista isolata: la caserma (o la facciata) da sola, come una pagina nuova */
+#isola { position: fixed; inset: 0; z-index: 20; opacity: 0;
+  background: radial-gradient(120% 90% at 50% 40%, #3b352e 0%, #1d1a16 60%, #0d0c0a 100%); }
+#isola canvas { position: absolute; inset: 0; touch-action: none; }
+#isola .barra { position: absolute; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 12px);
+  display: flex; gap: 12px; align-items: center; pointer-events: none; }
+#isola .barra > * { pointer-events: auto; }
+#isola .torna { padding: 9px 15px; border-radius: 999px; border: 1px solid var(--ciano); background: var(--vetro); font-weight: 600; }
+#isola .barra span { font-size: 14px; color: var(--tenue); letter-spacing: .02em; }
+#isola .esp { position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); display: flex; gap: 10px; align-items: center;
+  padding: 6px 14px; border-radius: 14px; background: var(--vetro); border: 1px solid rgba(94, 231, 255, .4); font-weight: 600; font-size: 14px; }
+#isola .esp input { accent-color: var(--ciano); width: min(40vw, 220px); height: 28px; }
+#isola .aiuto { position: absolute; right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); margin: 0; font-size: 12.5px; color: var(--tenue); }
+@media (min-width: 768px) and (pointer: coarse), (min-width: 1000px) {
+  #isola .torna { font-size: 16px; padding: 12px 20px; }
+  #isola .barra span { font-size: 16px; }
+  #isola .esp { font-size: 16px; padding: 8px 18px; }
+  #isola .esp input { height: 40px; width: min(36vw, 300px); }
+  #isola .aiuto { font-size: 15px; }
+}
