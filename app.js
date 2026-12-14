@@ -1261,7 +1261,9 @@ function apriIsola(o) {
   fuocoDi(o, _f);
   const pagina = document.createElement('div'); pagina.id = 'isola';
   pagina.innerHTML = `<div class="barra"><button class="torna">‹ Torna al plastico</button><span>${o === cas ? 'Caserma · modello LOD 3' : 'Facciata dell’area 2 · nuvola di punti'}</span></div>
-    ${o === cas ? '<label class="esp">Esploso <input type="range" min="0" max="1" step="0.01"></label>' : ''}
+    ${o === cas
+      ? '<div class="esp"><button class="rid" type="button">Esploso ◂</button><input data-r="esp" type="range" min="0" max="1" step="0.01" aria-label="Esploso"></div>'
+      : '<div class="esp"><button class="rid" type="button">Punti ◂</button><input data-r="punti" type="range" min="0.08" max="0.6" step="0.01" value="0.22" aria-label="Dimensione dei punti"><button class="muro on" type="button">Muro</button></div>'}
     <p class="aiuto">Un dito gira intorno · pizzico zoom · due dita inclinano</p>`;
   document.body.append(pagina); isola.el = pagina;
   // vista propria
@@ -1287,8 +1289,9 @@ function apriIsola(o) {
       .map(([x, y, z, c]) => new THREE.Plane(new THREE.Vector3(x, y, z), c));
     const neutro = new THREE.MeshStandardMaterial({ color: 0xe9e6df, roughness: .9, flatShading: true, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3,
       clippingPlanes: piani, side: THREE.DoubleSide });
-    strati.forEach(s => s && s.children.forEach(m => gr.add(new THREE.Mesh(m.geometry, neutro))));
-    gr.add(new THREE.Points(o.punti.geometry, new THREE.PointsMaterial({ size: .22, vertexColors: true })));
+    isola.muro = [];
+    strati.forEach(s => s && s.children.forEach(m => { const n = new THREE.Mesh(m.geometry, neutro); isola.muro.push(n); gr.add(n); }));
+    isola.punti = new THREE.Points(o.punti.geometry, new THREE.PointsMaterial({ size: .22, vertexColors: true })); gr.add(isola.punti);
   }
   gr.position.copy(o.fLoc).negate(); sc.add(gr);                       // centro dell'oggetto = origine della vista
   const R = Math.max(o.rLoc, 5); isola.R = R;
@@ -1314,7 +1317,16 @@ function apriIsola(o) {
   r.domElement.addEventListener('pointerdown', () => { ctl.autoRotate = false; }, { once: true });
   // comandi della pagina
   pagina.querySelector('.torna').onclick = chiudiIsola;
-  const esp = pagina.querySelector('.esp input'); if (esp) esp.value = $('#esploso').value;
+  const esp = pagina.querySelector('[data-r=esp]'); if (esp) esp.value = $('#esploso').value;
+  // barra in basso, uguale a quella dell'Esploso: si riduce a una pastiglia (stessa scelta salvata)
+  const barra = pagina.querySelector('.esp'), rid = barra.querySelector('.rid'), nome = o === cas ? 'Esploso' : 'Punti';
+  const riduci = v => { barra.classList.toggle('ridotto', v); rid.textContent = nome + (v ? ' ▸' : ' ◂');
+    try { localStorage.setItem('comala-esploso-ridotto', v ? '1' : ''); } catch (e) {} };
+  rid.onclick = () => riduci(!barra.classList.contains('ridotto'));
+  try { if (localStorage.getItem('comala-esploso-ridotto')) riduci(true); } catch (e) {}
+  // facciata: dimensione dei punti e muro della caserma acceso/spento
+  const pt = pagina.querySelector('[data-r=punti]'); if (pt) pt.oninput = () => isola.punti.material.size = +pt.value;
+  const mu = pagina.querySelector('.muro'); if (mu) mu.onclick = () => { const on = !mu.classList.contains('on'); mu.classList.toggle('on', on); isola.muro.forEach(m => m.visible = on); };
   // modello virtuale: la vista principale intanto si avvicina all'oggetto
   if (st.modo === 'anteprima') {
     isola.salva = { pos: camera.position.clone(), tgt: controls.target.clone() };
@@ -1327,7 +1339,7 @@ function apriIsola(o) {
 }
 function chiudiIsola() {
   if (!isola.attivo || isola.fase === 'esce') return;
-  const esp = isola.el.querySelector('.esp input'); if (esp) $('#esploso').value = esp.value;
+  const esp = isola.el.querySelector('[data-r=esp]'); if (esp) $('#esploso').value = esp.value;
   isola.fase = 'esce'; isola.t = 0; isola.ctl.enabled = false; isola.ctl.autoRotate = false;
   isola.distUscita = isola.cam.position.length();
   if (st.modo === 'anteprima') {             // la vista principale riparte da vicino all'oggetto e si allontana
@@ -1367,7 +1379,7 @@ function passoIsola() {
     if (isola.t >= 1) { fineIsola(); return; }
   }
   // esploso della caserma nella vista isolata
-  const esp = el.querySelector('.esp input');
+  const esp = el.querySelector('[data-r=esp]');
   if (esp) isola.strati.forEach(g => g.position.y = +esp.value * g.userData.i * 10);
   ctl.update(); r.render(sc, cam);
 }
@@ -1376,7 +1388,7 @@ function fineIsola() {
   removeEventListener('resize', isola.onResize);
   isola.ctl.dispose(); r.dispose(); r.forceContextLoss(); isola.el.remove();          // libera la memoria grafica (iPad)
   if (st.modo === 'anteprima') { controls.enabled = true; mondo.visible = true; }
-  Object.assign(isola, { attivo: false, o: null, fase: null, el: null, r: null, sc: null, cam: null, ctl: null, gr: null, strati: [] });
+  Object.assign(isola, { attivo: false, o: null, fase: null, el: null, r: null, sc: null, cam: null, ctl: null, gr: null, strati: [], muro: [], punti: null });
 }
 const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ingresso della camera, come avvicinarsi al tavolo
 function avviaAnteprima() {

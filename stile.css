@@ -131,7 +131,11 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
 #isola .esp { position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); display: flex; gap: 10px; align-items: center;
   padding: 6px 14px; border-radius: 14px; background: var(--vetro); border: 1px solid rgba(94, 231, 255, .4); font-weight: 600; font-size: 14px; }
 #isola .esp input { accent-color: var(--ciano); width: min(40vw, 220px); height: 28px; }
-#isola .aiuto { position: absolute; right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 18px); margin: 0; font-size: 12.5px; color: var(--tenue); }
+#isola .esp button { border: 0; background: transparent; font: inherit; font-weight: 600; color: var(--testo); padding: 6px 2px; white-space: nowrap; }
+#isola .esp .muro { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--bordo); color: var(--tenue); font-weight: 500; }
+#isola .esp .muro.on { border-color: var(--ciano); color: var(--testo); }
+#isola .esp.ridotto input, #isola .esp.ridotto .muro { display: none; }
+#isola .aiuto { position: absolute; left: 16px; top: calc(env(safe-area-inset-top, 0px) + 64px); margin: 0; font-size: 12.5px; color: var(--tenue); }
 @media (min-width: 768px) and (pointer: coarse), (min-width: 1000px) {
   #isola .torna { font-size: 16px; padding: 12px 20px; }
   #isola .barra span { font-size: 16px; }
