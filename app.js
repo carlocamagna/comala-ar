@@ -903,7 +903,7 @@ function suTocco(x, y) {
     if (ray.intersectObject(cas.pivot, true).some(h => h.object.isMesh && h.object.visible)) { if (!cas.su) solleva(cas); return true; }
   }
   if (st.materia === 'informatica' && INF) {
-    const l = INF.toccabili(), h = ray.intersectObjects(l.map(o => o.pivot), true).find(h => h.object.isMesh && h.object.visible);
+    const l = INF.visibili(), h = ray.intersectObjects(l.map(o => o.pivot), true).find(h => h.object.isMesh && h.object.visible);
     if (h) { const o = l.find(o => risaleA(h.object, o.pivot)); if (o && !o.su) { solleva(o); chipSolleva(); } return !!o; }
   }
   if (st.materia === 'geomatica' && nuvF) {

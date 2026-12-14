@@ -182,6 +182,7 @@ function creaPedoni() {
   return { g, mesh, vivi: [] };
 }
 function lancia(E, entra) {
+  if (!E.o.radice.visible) return;
   const pr = E.e.porte; if (!pr.length || pedoni.vivi.length >= 130) return;
   const [px, py, nx, ny] = pr[(Math.random() * pr.length) | 0];
   const lat = (Math.random() - .5) * 3, tx = -ny, ty = nx, L = 10 + Math.random() * 6;
@@ -192,7 +193,7 @@ function lancia(E, entra) {
 function muoviPedoni(dt) {
   const M = new T.Matrix4(), q = new T.Quaternion(), s = new T.Vector3(), p = new T.Vector3(), Y = new T.Vector3(0, 1, 0);
   const cont = pedoni.mesh.map(() => 0);
-  pedoni.vivi = pedoni.vivi.filter(w => (w.t += dt / w.dur) < 1);
+  pedoni.vivi = pedoni.vivi.filter(w => (w.t += dt / w.dur) < 1 && w.E.o.radice.visible);
   for (const w of pedoni.vivi) {
     const [a, b] = pedoni.mesh[w.tipo], i = cont[w.tipo]++;
     const x = w.da[0] + (w.a[0] - w.da[0]) * w.t, y = w.da[1] + (w.a[1] - w.da[1]) * w.t;
@@ -299,6 +300,8 @@ export function aggiorna(dt, forza = false) {
   if (inf.play) { inf.t += dt * inf.vel; if (inf.t >= D.n) inf.t -= D.n; }
   const i = Math.floor(inf.t), cambiato = i !== inf.ultimo;
   const col_ = new T.Color();
+  const fuoco = [...edi.map(E => E.o), ...col.map(C => C.o)].find(o => o.su) || null;
+  const vede = o => !fuoco || fuoco === o;
   const cam = A.occhio?.(), occhio = cam ? new T.Vector3().setFromMatrixPosition(cam.matrixWorld).applyMatrix4(mInv()) : null;
   for (const E of edi) {
     const v = E.e.serie[i], vp = E.e.serie[(i - 1 + D.n) % D.n], dv = v - vp;
@@ -324,10 +327,11 @@ export function aggiorna(dt, forza = false) {
     E.tg.sprite.position.copy(top); const ks = 1 + (E.o.pivot.scale.x - 1) * .35;
     // da vicino la targhetta non deve coprire la scena: al massimo ~1/4 della distanza dall'occhio
     const dist = occhio ? top.distanceTo(occhio) : 1e9, lw = Math.min(56 * ks, dist * .26);
-    E.tg.sprite.scale.set(lw, lw * E.tg.h / E.tg.w, 1); E.tg.sprite.visible = inf.targhe;
+    E.tg.sprite.scale.set(lw, lw * E.tg.h / E.tg.w, 1);
+    E.o.radice.visible = vede(E.o); E.tg.sprite.visible = inf.targhe && vede(E.o);
   }
   for (const C of col) {
-    C.o.radice.visible = inf.colonnine;
+    C.o.radice.visible = inf.colonnine && vede(C.o);
     let n = 0; C.stalli.forEach((s, k) => { const occ = presaOccupata(C.c, k, i); n += occ; s.occ = occ; });
     const st = n === 0 ? 0 : n < C.stalli.length ? 1 : 2;
     C.testa.material.color.setHex(STATO[st]); C.testa.material.emissive.setHex(STATO[st]);
@@ -337,7 +341,7 @@ export function aggiorna(dt, forza = false) {
     // sopra la testa della colonnina, anche quando è sollevata; da vicino non copre la scena
     const sc = 2.4 - 1.2 * (C.o.k || 0), cima = new T.Vector3(C.c.p[0], C.c.y + 1.6 * sc + 1.2, -C.c.p[1]).applyMatrix4(C.o.contenuto.matrixWorld).applyMatrix4(mInv());
     const kc = 1 + (C.o.pivot.scale.x - 1) * .12, dc = occhio ? cima.distanceTo(occhio) : 1e9, lc = Math.min(41 * kc, dc * .27);
-    C.tg.sprite.position.copy(cima); C.tg.sprite.scale.set(lc, lc * C.tg.h / C.tg.w, 1); C.tg.sprite.visible = inf.colonnine && inf.targhe;
+    C.tg.sprite.position.copy(cima); C.tg.sprite.scale.set(lc, lc * C.tg.h / C.tg.w, 1); C.tg.sprite.visible = inf.colonnine && inf.targhe && vede(C.o);
     for (const s of C.stalli) {                     // l'auto arriva (scivola dentro) e riparte
       s.k = THREE_clamp(s.k + (s.occ ? dt : -dt) * 2.5, 0, 1); if (forza) s.k = s.occ ? 1 : 0;
       s.auto.visible = s.k > 0; s.auto.position.x = (1 - s.k) * 6; s.auto.scale.setScalar(1.3 * Math.min(1, s.k * 3));
@@ -355,6 +359,7 @@ const THREE_clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export function mostra(on) { if (!inf.pronta) return; if (!on) { inf.play = false; pedoni.vivi = []; } }
 // oggetti toccabili (per sollevarli): teche e colonnine
 export function toccabili() { return [...edi.map(E => E.o), ...(inf.colonnine ? col.map(C => C.o) : [])]; }
+export const visibili = () => toccabili().filter(o => o.radice.visible);
 export function nomeDi(o) {
   const E = edi.find(x => x.o === o); if (E) return E.e.nome;
   const C = col.find(x => x.o === o); return C ? 'Colonnina ' + C.c.indirizzo : '';

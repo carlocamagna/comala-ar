@@ -208,7 +208,7 @@ function bersagli() {
   const cas = A.cas, nuv = A.nuvF;
   if (st.modo === 'plastico' && A.st.materia === 'modellazione' && cas) b.push(cas.pivot);
   if (st.modo === 'plastico' && A.st.materia === 'geomatica' && nuv) A.parti.geomatica.children.forEach(o => o.userData.tocca && b.push(o));
-  if (st.modo === 'plastico' && A.st.materia === 'informatica' && A.INF) A.INF.toccabili().forEach(o => b.push(o.pivot));
+  if (st.modo === 'plastico' && A.st.materia === 'informatica' && A.INF) A.INF.visibili().forEach(o => b.push(o.pivot));
   if (st.kpi && kpiMesh?.visible && !cas?.su) b.push(kpiMesh);
   if (st.modo === 'vera') b.push(A.plastico, A.mondo.getObjectByName('strade'));
   return b;
