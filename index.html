@@ -7,7 +7,7 @@
 <title>COMALA in realtà aumentata</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
-<link rel="stylesheet" href="stile.css?v=20261214r">
+<link rel="stylesheet" href="stile.css?v=20261214s">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -52,6 +52,7 @@
     <label class="riga" id="riga-esploso">Esploso <input id="esploso" type="range" min="0" max="1" step="0.01" value="0"></label>
     <button id="giu" class="secondario" hidden>Rimetti sul plastico</button>
   </div>
+  <button id="riduci" aria-label="Riduci il menu" title="Riduci il menu">Menu ▴</button>
   <div id="opzioni"></div>
   <div id="allinea" hidden>
     <p>Di solito si allinea da solo. Se serve: fai combaciare gli spigoli ciano con gli edifici stampati</p>
@@ -85,6 +86,6 @@
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason || {}; mostra((r.message || String(r)) + (r.stack ? '\n' + String(r.stack).split('\n').slice(0, 3).join('\n') : '')); });
 })();
 </script>
-<script type="module" src="app.js?v=20261214r"></script>
+<script type="module" src="app.js?v=20261214s"></script>
 </body>
 </html>

@@ -1207,6 +1207,14 @@ function mostraGesti() {             // promemoria dei gesti, sparisce da solo o
   const via = () => { d.classList.add('via'); setTimeout(() => d.remove(), 600); };
   setTimeout(via, 7000); addEventListener('pointerdown', via, { once: true });
 }
+// menu di destra riducibile (richiesta dell'utente, 14/12): la scelta resta salvata nel dispositivo
+function riduciMenu(r) {
+  $('#opzioni').classList.toggle('ridotto', r); $('#riduci').textContent = r ? 'Menu ▾' : 'Menu ▴';
+  $('#riduci').setAttribute('aria-label', r ? 'Apri il menu' : 'Riduci il menu');
+  try { localStorage.setItem('comala-menu-ridotto', r ? '1' : ''); } catch (e) {}
+}
+$('#riduci').onclick = () => riduciMenu(!$('#opzioni').classList.contains('ridotto'));
+try { if (localStorage.getItem('comala-menu-ridotto')) riduciMenu(true); } catch (e) {}
 const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ingresso della camera, come avvicinarsi al tavolo
 function avviaAnteprima() {
   st.modo = 'anteprima';
