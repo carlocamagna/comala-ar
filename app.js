@@ -881,6 +881,8 @@ async function avviaAR() {
   let haStima = false, perso = 0, tPerso = 0; const a1 = new THREE.Quaternion();
   const vis = [], zA = new THREE.Vector3(), pA = new THREE.Vector3();
   const filtro = { t: performance.now(), v: new THREE.Vector3(), vNuova: new THREE.Vector3(), pPrec: new THREE.Vector3() };
+  // iPad girato (orizzontale <-> verticale): cambia l'inquadratura, quindi si riparte dalla posa dei marker e si riallinea
+  addEventListener('resize', () => { haStima = false; auto.fatti = 0; auto.buoni = 0; auto.lento = false; auto.prossimo = performance.now() + 800; });
   // correzione di ogni marker (fogli del tappetino uniti a mano: un marker può essere spostato di qualche mm).
   // Si impara da sola quando se ne vedono due insieme e resta salvata nel telefono.
   const cal = S.marker.map(() => ({ x: 0, y: 0, r: 0 }));

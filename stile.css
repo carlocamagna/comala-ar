@@ -143,3 +143,44 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
   #isola .esp input { height: 40px; width: min(36vw, 300px); }
   #isola .aiuto { font-size: 15px; }
 }
+
+/* iPad in orizzontale (uso previsto): pagina iniziale su due colonne, titolo a sinistra e scelte a destra */
+@media (orientation: landscape) and (min-width: 900px) {
+  #intro { max-width: 1080px; display: grid; grid-template-columns: 1fr 1fr; column-gap: 56px; row-gap: 12px;
+    align-content: center; padding-left: 40px; padding-right: 40px; }
+  #intro > * { grid-column: 2; }
+  #intro .intro-testa { grid-column: 1; grid-row: 1 / span 7; align-self: center; }
+  #intro h1 { font-size: 64px; }
+  #intro h1 span { font-size: 36px; }
+  #intro .sotto { font-size: 18px; max-width: 30ch; }
+  #intro .card { padding: 16px 18px; }
+  #intro .card b { font-size: 17px; }
+}
+
+/* menu nelle due posizioni dell'iPad (richiesta dell'utente, 14/12)
+   - il menu di destra non esce mai dallo schermo: se manca altezza va su più colonne verso sinistra
+   - in orizzontale la barra Esploso scende alla riga delle materie (a sinistra), così non copre il modello */
+#opzioni { max-height: calc(100% - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - 180px);
+  flex-wrap: wrap-reverse; align-content: flex-start; }
+@media (orientation: landscape) and (min-width: 900px) {
+  #pannello, #pannello.ridotto { bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); width: min(24vw, 270px); }
+  #pannello.ridotto { width: auto; }
+  #pannello .riga { grid-template-columns: auto 1fr; }
+}
+@media (orientation: portrait) and (min-width: 700px) {
+  #pannello { width: min(46vw, 320px); }
+}
+/* schermi bassi (telefono in orizzontale): tutto più compatto */
+@media (max-height: 560px) {
+  #stato { font-size: 12px; padding: 6px 12px; }
+  #riduci { top: calc(env(safe-area-inset-top, 0px) + 44px); padding: 5px 11px; font-size: 12px; }
+  #opzioni { top: calc(env(safe-area-inset-top, 0px) + 80px); gap: 5px; max-height: calc(100% - 140px); }
+  #opzioni button { padding: 5px 10px; font-size: 12px; }
+  #materie { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); padding: 4px; }
+  #materie button { padding: 7px 12px; font-size: 13px; }
+  #pannello, #pannello.ridotto { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); width: min(30vw, 220px); }
+  #pannello.ridotto { width: auto; }
+  #isola .barra { top: calc(env(safe-area-inset-top, 0px) + 8px); }
+  #isola .aiuto { top: calc(env(safe-area-inset-top, 0px) + 52px); }
+  #isola .esp { bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); }
+}
