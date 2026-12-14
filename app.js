@@ -486,9 +486,16 @@ function creaCaserma(gltf) {
   for (const o of meshes) {
     const [i, strato, mat] = (o.name || o.parent.name).replace(/_/g, ' ').split('|');
     let geo = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry; geo.computeVertexNormals();
-    const arch = new THREE.MeshStandardMaterial({ color: tinte[mat] ?? 0xdddddd, roughness: .85, flatShading: true });
+    // dal 14/12 la caserma è la geometria LOD 3 esportata da Revit: colori dei materiali del modello (scena.json)
+    const cr = S.caserma.colori?.[mat];
+    const arch = new THREE.MeshStandardMaterial({ color: cr ? parseInt(cr.rgb, 16) : (tinte[mat] ?? 0xdddddd),
+      roughness: /Lamiera|Ferro/.test(mat) ? .45 : (/Vetro/.test(mat) ? .1 : .85), metalness: /Lamiera|Ferro/.test(mat) ? .5 : 0,
+      transparent: !!(cr && cr.trasp), opacity: cr && cr.trasp ? 1 - cr.trasp / 100 * .6 : 1, flatShading: true,
+      side: THREE.DoubleSide });
     const m = new THREE.Mesh(geo, arch); m.userData = { arch, strato, i: +i };
-    const bordi = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 35), matBordi); bordi.visible = false; m.add(bordi);
+    // spigoli solo su muri, coperture e solai: su persiane e grate sarebbero un groviglio di linee
+    const conBordi = /Intonaco|Coppi|solai|Calcestruzzo/.test(mat);
+    const bordi = new THREE.LineSegments(conBordi ? new THREE.EdgesGeometry(geo, 35) : new THREE.BufferGeometry(), matBordi); bordi.visible = false; m.add(bordi);
     m.userData.bordi = bordi;
     (strati[+i] ??= new THREE.Group()).add(m);
   }
