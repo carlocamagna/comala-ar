@@ -259,7 +259,27 @@ function creaColonnina(c) {
   zolla.add(strada, marc); cont.add(zolla);
   const o = A.sollevabile('col-' + c.codice, cont, [mx - n[0] * 1, my - n[1] * 1], { forma: A.fascioScatola(mx - largo / 2, mx + largo / 2, -my - 5, -my + 5), alza: 26, scala: 6 });
   gruppo.add(o.radice);
-  return { c, o, testa, alone, asta, stalli, zolla };
+  const tg = targa(440, 100); gruppo.add(tg.sprite);              // pillola con lo stato sopra la colonnina
+  return { c, o, testa, alone, asta, stalli, zolla, tg, chiave: '' };
+}
+// targhetta della colonnina: «Libera 0/2», «Parzialmente occupata 1/2», «Occupata 2/2»
+const FULMINE = 'M13.2 2.8L5.6 13.4h5.6l-1 7.8 7.6-10.6h-5.6z';
+function disegnaStatoColonnina(C, n) {
+  const { x, w, h } = C.tg, N = C.stalli.length, st = C.stato, col = hex(STATO[st]);
+  const testoS = st === 0 ? 'Libera' : st === 1 ? 'Parzialmente occupata' : 'Occupata';
+  x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, w, h);
+  x.font = font(25, 600); const lt = x.measureText(testoS).width; x.font = font(27, 700); const lc = x.measureText(`${n}/${N}`).width;
+  const lw = Math.min(w - 8, 84 + lt + 18 + lc + 26), a = (w - lw) / 2, hh = h - 14;
+  vetro(x, a, 4, lw, hh, hh / 2, col);
+  const cx = a + 42, cy = 4 + hh / 2;
+  x.save(); x.shadowColor = col; x.shadowBlur = 16; x.beginPath(); x.arc(cx, cy, 24, 0, 7); x.fillStyle = col; x.fill(); x.restore();
+  const g = x.createRadialGradient(cx, cy - 14, 2, cx, cy, 24); g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.beginPath(); x.arc(cx, cy, 24, 0, 7); x.fillStyle = g; x.fill();
+  x.save(); x.translate(cx - 13, cy - 13); x.scale(26 / 24, 26 / 24); x.fillStyle = '#fff'; x.fill(new Path2D(FULMINE)); x.restore();
+  x.textBaseline = 'middle'; x.textAlign = 'left';
+  x.font = font(25, 600); x.fillStyle = '#f2f5f8'; x.fillText(testoS, a + 80, cy + 1);
+  x.font = font(27, 700); x.fillStyle = col; x.fillText(`${n}/${N}`, a + 80 + lt + 16, cy + 1);
+  C.tg.tex.needsUpdate = true;
 }
 function presaOccupata(c, i, t) { return c.sessioni[i].some(([a, b]) => t >= a && t < b); }
 
@@ -305,6 +325,11 @@ export function aggiorna(dt, forza = false) {
     C.testa.material.color.setHex(STATO[st]); C.testa.material.emissive.setHex(STATO[st]);
     C.alone.material.uniforms.uCol.value.setHex(STATO[st]); C.alone.material.uniforms.uT.value = tempo * (n ? 1.6 : .6);
     C.stato = st;
+    const chiave = st + '-' + n; if (chiave !== C.chiave || forza) { C.chiave = chiave; disegnaStatoColonnina(C, n); }
+    // sopra la testa della colonnina, anche quando è sollevata; da vicino non copre la scena
+    const sc = 2.4 - 1.2 * (C.o.k || 0), cima = new T.Vector3(C.c.p[0], C.c.y + 1.6 * sc + 1.2, -C.c.p[1]).applyMatrix4(C.o.contenuto.matrixWorld).applyMatrix4(mInv());
+    const kc = 1 + (C.o.pivot.scale.x - 1) * .12, dc = occhio ? cima.distanceTo(occhio) : 1e9, lc = Math.min(30 * kc, dc * .2);
+    C.tg.sprite.position.copy(cima); C.tg.sprite.scale.set(lc, lc * C.tg.h / C.tg.w, 1); C.tg.sprite.visible = inf.colonnine && inf.targhe;
     for (const s of C.stalli) {                     // l'auto arriva (scivola dentro) e riparte
       s.k = THREE_clamp(s.k + (s.occ ? dt : -dt) * 2.5, 0, 1); if (forza) s.k = s.occ ? 1 : 0;
       s.auto.visible = s.k > 0; s.auto.position.x = (1 - s.k) * 6; s.auto.scale.setScalar(1.3 * Math.min(1, s.k * 3));
