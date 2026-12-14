@@ -692,17 +692,12 @@ function impostaMateria(m) {
   const chip = (t, k, fn) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.textContent = t; b.dataset.k = k; b.classList.toggle('on', st[k]);
     b.onclick = () => { st[k] = !st[k]; b.classList.toggle('on', st[k]); fn(st[k]); }; op.append(b); };
   if (m === 'modellazione') {
-    chip('Strade', 'strade', v => mondo.getObjectByName('strade').visible = v);
-    chip('Alberi', 'alberi', v => parti.modellazione.getObjectByName('alberi').visible = v);
-    chip('Traffico', 'traffico', v => parti.modellazione.getObjectByName('traffico').visible = v);
+    // strade, alberi e traffico sempre accesi: menu essenziale (scelta dell'utente, 14/12)
     chipAzione();
   }
   if (m === 'informatica') {
     caricaInformatica().then(I => { if (st.materia !== 'informatica') return;
-      const t = (testo, k) => chip(testo, k, v => { I.stato[k] = v; I.aggiorna(0, true); });
-      st.persone ??= true; st.colonnine ??= true; st.targhe ??= true;
-      t('Persone', 'persone'); t('Colonnine', 'colonnine'); t('Targhette', 'targhe');
-      I.stato.persone = st.persone; I.stato.colonnine = st.colonnine; I.stato.targhe = st.targhe;
+      // menu essenziale (scelta dell'utente, 14/12): persone, colonnine e targhette sempre accese
       chipSolleva(); aggiornaTempo(); });
   }
   if (m === 'geomatica') {
@@ -721,13 +716,12 @@ function barraTempo(on) {
     b.innerHTML = `<button class="play" aria-label="Avvia o ferma">▶</button>
       <div class="info"><b></b><span>presenze misurate · ottobre 2026</span></div>
       <div class="traccia"><canvas></canvas><input type="range" min="0" max="2975" step="1" aria-label="Momento del mese"></div>
-      <button class="vel">1×</button><button class="sel" aria-label="Scegli un edificio o una colonnina"></button>
+      <button class="sel" aria-label="Scegli un edificio o una colonnina"></button>
       <div class="scelta" hidden></div>`;
     document.body.append(b);
     b.querySelector('.play').onclick = () => INF && INF.suona();
     b.querySelector('input').oninput = e => { if (INF) { INF.vai(+e.target.value); INF.aggiorna(0, true); } };
     b.querySelector('.sel').onclick = () => { const l = b.querySelector('.scelta'); l.hidden = !l.hidden; chipSolleva(); };
-    b.querySelector('.vel').onclick = e => { if (!INF) return; INF.stato.vel = INF.stato.vel === 2 ? 8 : INF.stato.vel === 8 ? .5 : 2; aggiornaTempo(); };
   }
   if (b) b.hidden = !on || st.modo === 'visore';     // nel visore i comandi sono nel menu sulla mano
 }
@@ -737,7 +731,6 @@ function aggiornaTempo() {
   b.querySelector('.play').textContent = I.stato.play ? '❚❚' : '▶';
   b.querySelector('.play').classList.toggle('on', I.stato.play);
   b.querySelector('b').textContent = I.etichetta();
-  b.querySelector('.vel').textContent = { .5: '½ giorno/min', 2: '1 giorno/48 s', 8: '1 giorno/12 s' }[I.stato.vel];
   const r = b.querySelector('input'); r.max = D.n - 1; if (document.activeElement !== r) r.value = Math.floor(I.stato.t);
   const cv = b.querySelector('canvas');
   if (!cv.dataset.ok && cv.clientWidth) {           // andamento del mese: somma dei tre edifici

@@ -421,8 +421,8 @@ html[data-orient=verticale] #tempo .traccia { grid-column: 1 / -1; }
 #transizione .impulsi circle { fill: #fff; stroke: none; filter: drop-shadow(0 0 4px #fff); }
 @keyframes pulsa { from { transform: scale(.85); } to { transform: scale(1.15); } }
 /* scelta compatta di edifici e colonnine (pulsante a icona nella barra del tempo) */
-#tempo { grid-template-columns: auto auto 1fr auto auto; }
-html[data-orient=verticale] #tempo { grid-template-columns: auto 1fr auto auto; }
+#tempo { grid-template-columns: auto auto 1fr auto; }
+html[data-orient=verticale] #tempo { grid-template-columns: auto 1fr auto; }
 #tempo .sel { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--linea); background: transparent; position: relative; }
 #tempo .sel::before { content: ''; position: absolute; inset: 8px; background: var(--tenue);
   -webkit-mask: var(--i-isola) center / contain no-repeat; mask: var(--i-isola) center / contain no-repeat; }

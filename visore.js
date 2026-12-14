@@ -413,29 +413,21 @@ function disegnaInformatica(P, y) {
   P.zone.push({ id: 'inf-play', a: 40, b: y + 20, w: 84, h: 84 });
   testo(P, `${hh}:${mm}`, 140, y + 50, 54, '#f2f5f8', 600);
   testo(P, `${I.etichetta().split(' · ')[0]} · ottobre 2026`, 142, y + 92, 18, '#b9c3cd');
-  const vz = { id: 'inf-vel', a: 490, b: y + 18, w: 108, h: 38 };
-  x.fillStyle = P.hover === 'inf-vel' ? 'rgba(255,255,255,.2)' : 'rgba(255,255,255,.1)'; rett(x, vz.a, vz.b, vz.w, vz.h, 19); x.fill();
-  x.strokeStyle = 'rgba(255,255,255,.25)'; x.lineWidth = 1; rett(x, vz.a + .5, vz.b + .5, vz.w - 1, vz.h - 1, 19); x.stroke();
-  testo(P, { .5: '× ½', 2: '× 1', 8: '× 4' }[s.vel], vz.a + vz.w / 2, vz.b + 20, 17, '#e8edf2', 600, 'center'); P.zone.push(vz);
+  // giorno precedente / successivo
+  [['inf-gm', '‹', 510], ['inf-gp', '›', 566]].forEach(([id, t, cx]) => {
+    x.beginPath(); x.arc(cx, y + 42, P.hover === id ? 24 : 22, 0, 7); x.fillStyle = P.hover === id ? 'rgba(255,255,255,.24)' : 'rgba(255,255,255,.12)'; x.fill();
+    x.strokeStyle = 'rgba(255,255,255,.3)'; x.lineWidth = 1; x.stroke();
+    testo(P, t, cx, y + 40, 30, '#fff', 500, 'center'); P.zone.push({ id, a: cx - 26, b: y + 16, w: 52, h: 52 });
+  });
   const ed = I.edifici, gx = 44, gw = 552, gy = y + 112, gh = 40;
   const tot = i => ed.reduce((a, E) => a + E.e.serie[g0 + i], 0); let M = 1; for (let i = 0; i < 96; i++) M = Math.max(M, tot(i));
   const gr = x.createLinearGradient(0, gy, 0, gy + gh); gr.addColorStop(0, 'rgba(167,139,250,.8)'); gr.addColorStop(1, 'rgba(167,139,250,.05)');
   x.beginPath(); x.moveTo(gx, gy + gh); for (let i = 0; i < 96; i++) x.lineTo(gx + gw * i / 95, gy + gh - gh * tot(i) / M); x.lineTo(gx + gw, gy + gh); x.closePath(); x.fillStyle = gr; x.fill();
   const mx = gx + gw * (t - g0) / 95; x.fillStyle = '#fff'; x.fillRect(mx - 1.5, gy - 4, 3, gh + 4);
   x.beginPath(); x.arc(mx, gy + gh - gh * tot(t - g0) / M, 6, 0, 7); x.fill();
-  P.zone.push({ id: 'inf-ora', a: gx, b: gy - 8, w: gw, h: gh + 12, cursore: true });  // si trascina anche sul grafico
+  P.zone.push({ id: 'inf-ora', a: gx, b: gy - 8, w: gw, h: gh + 12, cursore: true });  // trascinando sul grafico si cambia ora
   y += 184;
-  cursoreC(P, 'inf-giorno', `Giorno ${d.getDate()}`, (d.getDate() - 1) / 30, 40, y, 250, VIOLA);
-  cursoreC(P, 'inf-ora', `Ora ${hh}:${mm} · il sole la segue`, (d.getHours() * 4 + d.getMinutes() / 15) / 95, 338, y, 262, VIOLA);
-  y += 66;
-  [['persone', 'Persone', 'persone'], ['colonnine', 'Colonnine', 'fulmine'], ['targhe', 'Targhette', 'targa']].forEach(([k, tt, ic], i) => {
-    const a = 24 + i * 200, id = 'inf-' + k; vetroP(P, a, y, 188, 58, 29, null, s[k]);
-    if (P.hover === id) { x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 2; rett(x, a + 1, y + 1, 186, 56, 28); x.stroke(); }
-    icona(P, ic, a + 30, y + 29, 19, { fondo: s[k] ? VIOLA : 'rgba(255,255,255,.16)' });
-    testo(P, tt, a + 60, y + 30, 18, s[k] ? '#fff' : '#b9c3cd', 600); P.zone.push({ id, a, b: y, w: 188, h: 58 });
-  });
-  y += 74;
-  testo(P, 'SOLLEVA PER VEDERE DA VICINO', 30, y + 8, 13, '#8593a0', 600); y += 24;
+  testo(P, 'TOCCA PER SOLLEVARE', 30, y + 8, 13, '#8593a0', 600); y += 24;
   const l = I.toccabili();
   ed.forEach((E, i) => {
     const o = E.o, id = 'inf-s' + l.indexOf(o), a = 24 + i * 200, v = E.e.serie[t], L = v < E.e.soglie[0] ? 0 : v < E.e.soglie[1] ? 1 : 2;
@@ -461,15 +453,7 @@ function disegnaInformatica(P, y) {
     const su = l.find(o => o.su && o.nome.startsWith('col-'));
     if (su) y = testoA(P, I.statoColonnina(su), 30, y, 580, 15, '#e8edf2') + 4;
   }
-  return testoA(P, 'Presenze misurate dai sensori (Lab 1, ottobre 2026, ogni 15 minuti). Prese delle colonnine: occupazione simulata.', 30, y + 4, 580, 13, '#7d8995') + 14;
-}
-function cursoreC(P, id, t, val, a, b, w, col) {     // cursore con colore della materia
-  const x = P.ctx; testo(P, t, a, b, 16, '#b9c3cd', 500);
-  const y = b + 28; x.fillStyle = 'rgba(255,255,255,.12)'; rett(x, a, y - 4, w, 8, 4); x.fill();
-  const g = x.createLinearGradient(a, 0, a + w, 0); g.addColorStop(0, col + '88'); g.addColorStop(1, col);
-  x.fillStyle = g; rett(x, a, y - 4, Math.max(8, w * val), 8, 4); x.fill();
-  x.save(); x.shadowColor = col; x.shadowBlur = 12; x.beginPath(); x.arc(a + w * val, y, 12, 0, 7); x.fillStyle = '#fff'; x.fill(); x.restore();
-  P.zone.push({ id, a, b: y - 22, w, h: 44, cursore: true });
+  return testoA(P, 'Presenze misurate (Lab 1, ottobre 2026) · colonnine simulate', 30, y + 4, 580, 13, '#7d8995') + 14;
 }
 
 // ------------------------------------------------------------------ menu (sul palmo sinistro o sul controller sinistro)
@@ -507,9 +491,7 @@ function disegnaMenu() {
         testo(P, c.nome, 24 + i * 120 + 55, y + 14, 14, '#14181d', 600, 'center'); });
       y += 40;
     }
-    x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(28, y + 2, 584, 1.5); y += 14;
-    ['strade', 'alberi', 'traffico'].forEach((k, i) => bottone(P, 'vis-' + k, k[0].toUpperCase() + k.slice(1), 24 + i * 200, y, 188, 42, { on: A.st[k], piccolo: true }));
-    y += 66;
+    y += 8;
   } else if (m === 'geomatica') {
     const n = A.nuvF, su = n?.su && !n.ricompatta;
     bottone(P, 'solleva', su ? 'Rimetti caserma e nuvola' : 'Solleva caserma e nuvola', 24, y, 380, 50, { on: su });
@@ -546,9 +528,9 @@ function trascinaCursore(presa, uv) {
   if (z.id === 'esploso') A.esploso.value = v;
   if (z.id === 'ora') { st.ora = 7 + Math.round(v * 12 * 4) / 4; aggiornaSole(); }
   const I = A.INF;
-  if (I && (z.id === 'inf-giorno' || z.id === 'inf-ora')) {           // anche trascinando sul grafico della giornata
-    const t = Math.floor(I.stato.t), g = Math.floor(t / 96), q = t % 96;
-    I.vai(z.id === 'inf-giorno' ? Math.round(v * 30) * 96 + q : g * 96 + Math.round(v * 95)); I.aggiorna(0, true); aggiornaSole();
+  if (I && z.id === 'inf-ora') {                                       // trascinando sul grafico della giornata
+    const g = Math.floor(Math.floor(I.stato.t) / 96);
+    I.vai(g * 96 + Math.round(v * 95)); I.aggiorna(0, true); aggiornaSole();
   }
   disegnaMenu();
 }
@@ -574,7 +556,7 @@ function premiPannello(mesh, uv, g, poke = false) {
   else if (id.startsWith('inf-')) {
     const I = A.INF, k = id.slice(4);
     if (k === 'play') I.suona();
-    else if (k === 'vel') I.stato.vel = I.stato.vel === 2 ? 8 : I.stato.vel === 8 ? .5 : 2;
+    else if (k === 'gm' || k === 'gp') { I.vai(I.stato.t + (k === 'gp' ? 96 : -96)); I.aggiorna(0, true); aggiornaSole(); }
     else if (k[0] === 's' && /^s\d+$/.test(k)) { const o = I.toccabili()[+k.slice(1)]; if (o) o.su ? A.abbassa(o) : A.solleva(o); }
     else { I.stato[k] = !I.stato[k]; I.aggiorna(0, true); }
   }
@@ -785,7 +767,7 @@ function fotogramma(t, frame) {
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
       if (A.INF && !infVisore) { infVisore = true;
         A.INF.toccabili().forEach(o => { if (o.nome.startsWith('inf-')) { o.alza = 80; o.scala = 1.8; } else { o.alza = 60; o.scala = 8; } });
-        A.INF.quando(() => { if (st.fase === 'pronto') { aggiornaSole(); disegnaMenu(); } }); }
+        A.INF.quando(() => { if (st.fase === 'pronto') { aggiornaSole(); disegnaMenu(); } }); aggiornaSole(); disegnaMenu(); }
       A.passo(dt);
     }
   } catch (e) {
