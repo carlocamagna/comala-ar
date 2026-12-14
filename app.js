@@ -399,6 +399,30 @@ function creaArredi() {
   const fr = (m, i, xy) => { const c = vicino(xy); posa(m, i, xy[0], xy[1], Math.atan2(c.c[1] - xy[1], c.c[0] - xy[0])); };
   inst(palo, metallo, A.pali, fr);
   inst(fari, new THREE.MeshStandardMaterial({ color: 0xfffbe8, emissive: 0xfff3c4, emissiveIntensity: .9 }), A.pali, fr);
+  // recinzione dei campi (polilinee del modello urbano): rete metallica alta 3 m (altezza indicativa), pali ogni 2,5 m
+  if (A.recinzione?.length) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 64; const cx = cv.getContext('2d');
+    cx.strokeStyle = 'rgba(40,60,48,1)'; cx.lineWidth = 3;
+    cx.beginPath(); cx.moveTo(0, 0); cx.lineTo(64, 64); cx.moveTo(64, 0); cx.lineTo(0, 64); cx.stroke();
+    const tex = new THREE.CanvasTexture(cv); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace;
+    const Hr = 3, pos = [], uv = [], pali = [];
+    for (const l of A.recinzione) {
+      let s0 = 0;
+      for (let i = 1; i < l.length; i++) {
+        const [x0, y0] = l[i - 1], [x1, y1] = l[i], L = Math.hypot(x1 - x0, y1 - y0); if (L < .05) continue;
+        const a = [x0, B, -y0], b = [x1, B, -y1], a2 = [x0, B + Hr, -y0], b2 = [x1, B + Hr, -y1];
+        pos.push(...a, ...b, ...b2, ...a, ...b2, ...a2);
+        const u0 = s0 / .5, u1 = (s0 + L) / .5, v = Hr / .5;
+        uv.push(u0, 0, u1, 0, u1, v, u0, 0, u1, v, u0, v);
+        for (let t = s0 === 0 ? 0 : (2.5 - s0 % 2.5) % 2.5; t <= L; t += 2.5) pali.push([x0 + (x1 - x0) * t / L, y0 + (y1 - y0) * t / L]);
+        s0 += L;
+      }
+    }
+    const gr = new THREE.BufferGeometry(); gr.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); gr.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); gr.computeVertexNormals();
+    const rete = new THREE.Mesh(gr, new THREE.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: .05, side: THREE.DoubleSide, depthWrite: false, roughness: .8 }));
+    rete.name = 'recinzione'; g.add(rete);
+    inst(asta([0, 0, 0], [0, Hr, 0], .05, 5), new THREE.MeshStandardMaterial({ color: 0x2f4536, roughness: .6, metalness: .3 }), pali, (m, i, xy) => posa(m, i, xy[0], xy[1], 0));
+  }
   // terminal bus: paline con il numero dello stallo, panchine, lampioni, pullman in sosta
   inst(unisci([asta([0, 0, 0], [0, 2.9, 0], .04), blocco(.05, .45, .45, 0, 2.6, 0)]), metallo, A.paline, (m, i, p) => posa(m, i, p.xy[0], p.xy[1], p.a, B, 1.3));
   inst(unisci([blocco(.45, .05, 1.8, 0, .45, 0), blocco(.05, .4, 1.8, -.2, .68, 0), blocco(.4, .45, .06, 0, .22, -.8), blocco(.4, .45, .06, 0, .22, .8)]),
@@ -409,7 +433,7 @@ function creaArredi() {
     const mod = modelloBus(12, 2.55, 3.6), mm = istanze(mod, A.pullman.length, new THREE.MeshStandardMaterial({ color: 0x5aa72f, roughness: .35, metalness: .3 }));
     A.pullman.forEach((b, i) => mm.forEach(m => posa(m, i, b.xy[0], b.xy[1], b.a, Q, 1.1))); g.add(...mm);
   }
-  g.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  g.traverse(o => { if (o.isMesh && o.name !== 'recinzione') o.castShadow = true; });
   return g;
 }
 
