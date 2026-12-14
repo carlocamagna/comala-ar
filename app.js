@@ -3,14 +3,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const $ = s => document.querySelector(s);
-const st = { materia: 'modellazione', modo: null, alberi: true, traffico: true, aerea: true, virtuale: false };
+const st = { materia: 'modellazione', modo: null, strade: true, alberi: true, traffico: true, aerea: true, virtuale: false };
 let S, B, Q;                                   // scena.json, quota base, quota strade
 const mondo = new THREE.Group();
 const parti = {};                               // gruppi per materia
-let plastico, occlusore, matBianco, renderer, scene, camera, controls;
+let plastico, occlusore, matBianco, renderer, scene, camera, controls, sole;
 const orologio = new THREE.Clock();
 const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 
@@ -20,12 +20,39 @@ async function carica() {
   S = await (await fetch('dati/scena.json')).json();
   B = S.base; Q = S.quota_strade;
   const gl = new GLTFLoader();
-  const [ctx, cas] = await Promise.all(['dati/contesto.glb', 'dati/caserma.glb'].map(u => gl.loadAsync(u)));
-  costruisci(ctx.scene, cas.scene);
+  const [ctx, cas, str] = await Promise.all(['dati/contesto.glb', 'dati/caserma.glb', 'dati/strade.glb'].map(u => gl.loadAsync(u)));
+  costruisci(ctx.scene, cas.scene, str.scene);
   $('#carica').textContent = '';
 }
 
-function costruisci(ctx, cas) {
+// strade colorate dal DBT (strade_ar.py), appena sopra il plastico: si leggono anche sul plastico stampato
+const coloriStrade = { carreggiata: 0x3a3d42, tram: 0x6d675d, parcheggio: 0x5b5f66, marciapiede: 0xc2baab,
+                       ciclabile_strada: 0xb3473a, ciclabile_marciapiede: 0xb3473a };
+function creaStrade(glb) {
+  const g = new THREE.Group(); g.name = 'strade';
+  glb.traverse(o => {
+    if (!o.isMesh) return;
+    const nome = Object.keys(coloriStrade).find(k => (o.name + ' ' + (o.parent?.name || '')).includes(k)) || 'carreggiata';
+    o.geometry.computeVertexNormals();
+    const m = new THREE.Mesh(o.geometry, new THREE.MeshStandardMaterial({ color: coloriStrade[nome], roughness: nome === 'carreggiata' ? .85 : .95 }));
+    o.updateWorldMatrix(true, false); m.applyMatrix4(o.matrixWorld); m.receiveShadow = true; m.name = nome; g.add(m);
+  });
+  // mezzeria tratteggiata bianca sulle strade a doppio senso (3 m di tratto, 3 m di vuoto)
+  const pezzi = [], N = S.rete.nodi;
+  for (const [a, b, sens] of S.rete.archi) {
+    if (sens !== 0) continue;
+    const [x0, y0] = N[a], [x1, y1] = N[b], L = Math.hypot(x1 - x0, y1 - y0); if (L < 4) continue;
+    const ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+    for (let t = 1.5; t + 3 < L - 1.5; t += 6) {
+      const q = new THREE.PlaneGeometry(3, .16); q.rotateX(-Math.PI / 2); q.rotateY(Math.atan2(uy, ux));
+      q.translate(x0 + ux * (t + 1.5), Q + .12, -(y0 + uy * (t + 1.5))); pezzi.push(q);
+    }
+  }
+  if (pezzi.length) { const r = new THREE.Mesh(mergeGeometries(pezzi), new THREE.MeshStandardMaterial({ color: 0xeeeeea, roughness: .8 })); r.name = 'mezzeria'; g.add(r); }
+  return g;
+}
+
+function costruisci(ctx, cas, str) {
   // plastico: in AR maschera invisibile (nasconde ciò che sta dietro alle masse stampate), in anteprima bianco
   occlusore = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
   matBianco = new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: .95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
@@ -35,9 +62,9 @@ function costruisci(ctx, cas) {
     const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry; g.computeVertexNormals();
     const m = new THREE.Mesh(g, occlusore); m.renderOrder = -1; o.updateWorldMatrix(true, false); m.applyMatrix4(o.matrixWorld); plastico.add(m);
   }
-  mondo.add(plastico);
+  mondo.add(plastico, creaStrade(str));
 
-  const sole = new THREE.DirectionalLight(0xffffff, 2.2);
+  sole = new THREE.DirectionalLight(0xffffff, 2.2);
   sole.position.set(S.W * .2, 600, S.H * .1); sole.target.position.set(S.W / 2, 0, -S.H / 2);
   mondo.add(sole, sole.target, new THREE.HemisphereLight(0xdfeeff, 0x6b6250, 1.3));
 
@@ -50,24 +77,138 @@ function costruisci(ctx, cas) {
 }
 
 // ------------------------------------------------------------------ alberi
+// Chiome fatte di più «nuvole» di foglie deformate in modo irregolare, ombreggiate più scure in basso e
+// all'interno; tronco con due rami che entrano nella chioma. Tre forme diverse, ogni albero ha la sua tinta.
+let semeR = 7;
+const rnd = () => (semeR = (semeR * 16807) % 2147483647) / 2147483647;
+const rumore = (x, y, z) => Math.sin(x * 3.1 + 1.7) * Math.sin(y * 2.7 + .4) * Math.sin(z * 3.5 + 2.2) + .5 * Math.sin(x * 7.3 + y * 5.1) * Math.sin(z * 6.7 + .9);
+function chiomaGeo(nNuvole, allung) {
+  const pezzi = [];
+  for (let k = 0; k < nNuvole; k++) {
+    const r = k === 0 ? .72 : .38 + rnd() * .3;
+    let g = new THREE.IcosahedronGeometry(r, 1); g.deleteAttribute('uv'); g.deleteAttribute('normal'); g = mergeVertices(g);
+    const a = rnd() * Math.PI * 2, d = k === 0 ? 0 : .35 + rnd() * .3, h = k === 0 ? 0 : (rnd() - .35) * .7;
+    g.translate(Math.cos(a) * d, h * allung, Math.sin(a) * d);
+    pezzi.push(g);
+  }
+  const g = mergeGeometries(pezzi);
+  const P = g.attributes.position, col = new Float32Array(P.count * 3), c = new THREE.Color(), v = new THREE.Vector3();
+  for (let i = 0; i < P.count; i++) {
+    v.fromBufferAttribute(P, i);
+    const n = rumore(v.x * 2, v.y * 2, v.z * 2);
+    v.multiplyScalar(1 + n * .13); v.y *= allung; P.setXYZ(i, v.x, v.y, v.z);
+    const alto = THREE.MathUtils.clamp((v.y / allung + 1) / 2, 0, 1), fuori = THREE.MathUtils.clamp(Math.hypot(v.x, v.z), 0, 1);
+    c.setHSL(.25 + n * .02, .45 + n * .08, .13 + alto * .17 + fuori * .05 + n * .04); col.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  g.computeVertexNormals();
+  return g;
+}
+function troncoGeo() {                    // tronco semplice: a questa scala i rami non si vedono
+  const g = new THREE.CylinderGeometry(.07, .13, 1, 6, 1, true); g.translate(0, .5, 0);
+  const col = new Float32Array(g.attributes.position.count * 3), c = new THREE.Color(0x5b4b3c);
+  for (let i = 0; i < col.length; i += 3) col.set([c.r, c.g, c.b], i);
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
 function creaAlberi() {
   const n = S.alberi.length;
-  const chioma = new THREE.IcosahedronGeometry(1, 1);
-  const tronco = new THREE.CylinderGeometry(.18, .25, 1, 6); tronco.translate(0, .5, 0);
-  const ic = new THREE.InstancedMesh(chioma, new THREE.MeshStandardMaterial({ flatShading: true, roughness: .9 }), n);
-  const it = new THREE.InstancedMesh(tronco, new THREE.MeshStandardMaterial({ color: 0x6b4a2f, roughness: 1 }), n);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
+  const forme = [chiomaGeo(5, 1), chiomaGeo(6, .85), chiomaGeo(4, 1.25)];
+  const matC = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95 });
+  const per = forme.map(() => []);
+  S.alberi.forEach((a, i) => per[i % forme.length].push(a));
+  const g = new THREE.Group(); g.name = 'alberi';
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), e = new THREE.Euler();
+  forme.forEach((geo, f) => {
+    const ic = new THREE.InstancedMesh(geo, matC, per[f].length);
+    per[f].forEach(([x, y, h, d], i) => {
+      const hh = Math.max(4, h), r = Math.max(1.6, d / 2);
+      q.setFromEuler(e.set(0, rnd() * 6.28, 0));
+      m.compose(new THREE.Vector3(x, B + hh * .64, -y), q, new THREE.Vector3(r, hh * .38, r)); ic.setMatrixAt(i, m);
+      c.setHSL(.27 + (rnd() - .5) * .08, .35 + rnd() * .3, .78 + rnd() * .22); ic.setColorAt(i, c);   // tinta moltiplicata
+    });
+    g.add(ic);
+  });
+  const it = new THREE.InstancedMesh(troncoGeo(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }), n);
   S.alberi.forEach(([x, y, h, d], i) => {
     const hh = Math.max(4, h), r = Math.max(1.6, d / 2);
-    m.compose(new THREE.Vector3(x, B + hh * .62, -y), q, new THREE.Vector3(r, hh * .4, r)); ic.setMatrixAt(i, m);
-    c.setHSL(.24 + Math.random() * .07, .42, .30 + Math.random() * .1); ic.setColorAt(i, c);
-    m.compose(new THREE.Vector3(x, B, -y), q, new THREE.Vector3(r * .5, hh * .5, r * .5)); it.setMatrixAt(i, m);
+    m.compose(new THREE.Vector3(x, B, -y), q.setFromEuler(e.set(0, rnd() * 6.28, 0)), new THREE.Vector3(r * .9, hh * .55, r * .9)); it.setMatrixAt(i, m);
   });
-  const g = new THREE.Group(); g.name = 'alberi'; g.add(ic, it); return g;
+  g.add(it);
+  return g;
 }
 
 // ------------------------------------------------------------------ traffico
+// Ogni veicolo è fatto di più parti instanziate con la stessa posizione: carrozzeria (colore per veicolo),
+// vetri scuri riflettenti e dettagli (ruote, fari, fanali, griglia) con i loro colori.
 const veicoli = [];
+function profilo(pt) { const s = new THREE.Shape(); s.moveTo(...pt[0]); pt.slice(1).forEach(p => p.length === 4 ? s.quadraticCurveTo(...p) : s.lineTo(...p)); return s; }
+function estrudi(shape, largh, smusso = .06) {
+  const g = new THREE.ExtrudeGeometry(shape, { depth: largh - 2 * smusso, bevelEnabled: true, bevelThickness: smusso, bevelSize: smusso, bevelSegments: 1, curveSegments: 4 });
+  g.translate(0, 0, -(largh - 2 * smusso) / 2); return g;
+}
+function colora(g, hex) { g = g.index ? g.toNonIndexed() : g; const c = new THREE.Color(hex), a = new Float32Array(g.attributes.position.count * 3);
+  for (let i = 0; i < a.length; i += 3) a.set([c.r, c.g, c.b], i); g.setAttribute('color', new THREE.BufferAttribute(a, 3)); g.deleteAttribute('uv'); return g; }
+function ruote(L, W, r, assi, lar = .22) {
+  const out = [];
+  for (const x of assi) for (const z of [-1, 1]) {
+    const gomma = new THREE.CylinderGeometry(r, r, lar, 10); gomma.rotateX(Math.PI / 2); gomma.translate(x, r, z * (W / 2 - lar / 2 + .03));
+    const cerchio = new THREE.CylinderGeometry(r * .6, r * .6, lar + .02, 6, 1); cerchio.rotateX(Math.PI / 2); cerchio.translate(x, r, z * (W / 2 - lar / 2 + .03));
+    out.push(colora(gomma, 0x151515), colora(cerchio, 0xa9adb2));
+  }
+  return out;
+}
+function luci(L, W, yF, yR, hF = .12) {
+  const out = [];
+  for (const z of [-1, 1]) {
+    const f = new THREE.BoxGeometry(.06, hF, .32); f.translate(L / 2 + .01, yF, z * (W / 2 - .3)); out.push(colora(f, 0xfff6dc));
+    const s = new THREE.BoxGeometry(.06, hF, .36); s.translate(-L / 2 - .01, yR, z * (W / 2 - .28)); out.push(colora(s, 0xb01818));
+  }
+  return out;
+}
+// modelli di auto (misure vere in m = mm sul plastico): [lunghezza, larghezza, profilo della carrozzeria, abitacolo]
+function modelloAuto(tipo) {
+  let L, W, corpo, vetro, tetto;
+  if (tipo === 'berlina') {
+    L = 4.5; W = 1.8;
+    corpo = [[0, .3], [0, .82], [.15, .93, .45, .96], [1.05, .98], [3.3, .98], [4.25, .86], [4.5, .78, 4.48, .55], [4.45, .3]];
+    vetro = [[1.05, .97], [1.6, 1.38], [2.75, 1.4], [3.32, .97]];
+    tetto = [[1.55, 1.37], [1.62, 1.45], [2.72, 1.46], [2.8, 1.37]];
+  } else if (tipo === 'utilitaria') {
+    L = 3.9; W = 1.72;
+    corpo = [[0, .3], [0, .98], [.05, 1.02], [3.0, 1.0], [3.75, .9], [3.9, .78, 3.9, .55], [3.85, .3]];
+    vetro = [[.08, 1.0], [.25, 1.45], [2.35, 1.47], [3.02, .99]];
+    tetto = [[.2, 1.44], [.28, 1.52], [2.3, 1.53], [2.4, 1.44]];
+  } else {                                   // SUV
+    L = 4.55; W = 1.86;
+    corpo = [[0, .38], [0, 1.08], [.1, 1.12], [3.45, 1.1], [4.35, 1.0], [4.55, .85, 4.55, .62], [4.5, .38]];
+    vetro = [[.12, 1.1], [.3, 1.56], [2.9, 1.6], [3.5, 1.09]];
+    tetto = [[.25, 1.55], [.32, 1.65], [2.85, 1.66], [2.95, 1.55]];
+  }
+  const centra = g => { g.translate(-L / 2, 0, 0); return g; };
+  const carr = mergeGeometries([centra(estrudi(profilo(corpo), W)), centra(estrudi(profilo(tetto), W * .9, .03))].map(g => { g = g.toNonIndexed(); g.deleteAttribute('uv'); return g; }));
+  carr.computeVertexNormals();
+  const vetri = centra(estrudi(profilo(vetro), W * .9, .02)).toNonIndexed(); vetri.computeVertexNormals();
+  const r = tipo === 'SUV' ? .36 : .31, ax = tipo === 'utilitaria' ? [-1.25, 1.25] : [-1.4, 1.4];
+  const det = mergeGeometries([...ruote(L, W, r, ax), ...luci(L, W, 0.72, .85)]);
+  return { carr, vetri, det, L };
+}
+function modelloBus(L, W, H, finestre = true) {
+  const corpo = new THREE.BoxGeometry(L, H - .45, W); corpo.translate(0, .45 + (H - .45) / 2, 0);
+  const carr = mergeGeometries([corpo.toNonIndexed()]); carr.deleteAttribute('uv'); carr.computeVertexNormals();
+  const fascia = new THREE.BoxGeometry(L * .96, (H - .45) * .45, W + .04); fascia.translate(L * .01, .45 + (H - .45) * .58, 0);
+  const parab = new THREE.BoxGeometry(.06, (H - .45) * .55, W * .9); parab.translate(L / 2 + .02, .45 + (H - .45) * .55, 0);
+  const vetri = mergeGeometries([fascia.toNonIndexed(), parab.toNonIndexed()]); vetri.deleteAttribute('uv'); vetri.computeVertexNormals();
+  const n = Math.max(2, Math.round(L / 8)), ax = Array.from({ length: n }, (_, i) => -L / 2 + 2.2 + i * (L - 4.4) / (n - 1));
+  const tetto = colora((() => { const t = new THREE.BoxGeometry(L * .5, .25, W * .7); t.translate(-L * .1, H + .12, 0); return t; })(), 0xcfd3d6);
+  const det = mergeGeometries([...ruote(L, W, .5, ax, .3), ...luci(L, W, .8, .9, .2), tetto]);
+  return { carr, vetri, det, L };
+}
+function istanze(mod, n, matCarr) {
+  const matV = new THREE.MeshStandardMaterial({ color: 0x1b232c, roughness: .12, metalness: .6 });
+  const matD = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .6 });
+  return [new THREE.InstancedMesh(mod.carr, matCarr, n), new THREE.InstancedMesh(mod.vetri, matV, n), new THREE.InstancedMesh(mod.det, matD, n)];
+}
 function scatola(l, h, w, y0 = 0) { const b = new THREE.BoxGeometry(l, h, w); b.translate(0, y0 + h / 2, 0); return b; }
 function creaTraffico() {
   const g = new THREE.Group(); g.name = 'traffico';
@@ -77,30 +218,31 @@ function creaTraffico() {
     if (s <= 0) uscite[b].push({ a: b, b: a, doppio: s === 0, k });
   }
   const archi = uscite.flat();
-  const E = 1.5;                                                       // auto un po' più grandi del vero, per leggerle
-  const auto = mergeGeometries([scatola(4.4 * E, 1.1 * E, 1.8 * E), scatola(2.3 * E, .7 * E, 1.6 * E, 1.1 * E)]);
-  const nAuto = Math.min(80, archi.length);
-  const mi = new THREE.InstancedMesh(auto, new THREE.MeshStandardMaterial({ roughness: .5, metalness: .2 }), nAuto);
-  const tinte = [0xd9d9d9, 0x2b2b2b, 0x9aa3ad, 0xb22222, 0x1f4e8c, 0xf0f0f0, 0x5a5f66];
+  const E = 1.35;                                                      // veicoli un po' più grandi del vero, per leggerli
+  const tipi = ['berlina', 'utilitaria', 'SUV'];
+  const nAuto = Math.min(80, archi.length), perTipo = tipi.map(() => 0);
+  const quale = Array.from({ length: nAuto }, () => (rnd() * 3) | 0); quale.forEach(t => perTipo[t]++);
+  const tinte = [0xd8d8d6, 0x232426, 0x8f979f, 0x9e1b1b, 0x1d3f73, 0xf2f2ef, 0x4f555c, 0x6b7f66, 0xb9a98c];
+  const matCarr = new THREE.MeshStandardMaterial({ roughness: .32, metalness: .45 });
+  const gruppi = tipi.map((t, j) => { const mm = istanze(modelloAuto(t), perTipo[j], matCarr); mm.forEach(x => { x.count = 0; g.add(x); }); return mm; });
   const c = new THREE.Color();
   for (let i = 0; i < nAuto; i++) {
-    mi.setColorAt(i, c.set(tinte[i % tinte.length]));
-    const e = archi[(Math.random() * archi.length) | 0];
-    veicoli.push({ tipo: 'auto', mesh: mi, i, e, t: Math.random() * lung(e), v: 7 + Math.random() * 5, uscite });
+    const mm = gruppi[quale[i]], idx = mm[0].count++; mm[1].count++; mm[2].count++;
+    mm[0].setColorAt(idx, c.set(tinte[(rnd() * tinte.length) | 0]));
+    const e = archi[(rnd() * archi.length) | 0];
+    veicoli.push({ tipo: 'auto', mesh: mm, i: idx, e, t: rnd() * lung(e), v: 7 + rnd() * 5, uscite, k: E });
   }
-  g.add(mi);
   // bus e tram GTT sulle loro linee, avanti e indietro
-  const bus = scatola(12 * 1.3, 3 * 1.3, 2.55 * 1.3), tram = scatola(28 * 1.1, 3.2 * 1.1, 2.4 * 1.1);
   const linee = S.linee;
-  const mb = new THREE.InstancedMesh(bus, new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: .4 }), linee.length);
-  const mt = new THREE.InstancedMesh(tram, new THREE.MeshStandardMaterial({ color: 0xe8762c, roughness: .4 }), linee.length);
-  mb.count = mt.count = 0;
+  const mb = istanze(modelloBus(12, 2.55, 3.1), linee.length, new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: .4, metalness: .2 }));
+  const mt = istanze(modelloBus(28, 2.4, 3.4), linee.length, new THREE.MeshStandardMaterial({ color: 0xe8762c, roughness: .4, metalness: .2 }));
+  [...mb, ...mt].forEach(x => { x.count = 0; g.add(x); });
   linee.forEach(l => {
     const cum = [0]; for (let j = 1; j < l.punti.length; j++) cum.push(cum[j - 1] + Math.hypot(l.punti[j][0] - l.punti[j - 1][0], l.punti[j][1] - l.punti[j - 1][1]));
-    const mesh = l.tipo === 'tram' ? mt : mb;
-    veicoli.push({ tipo: 'linea', mesh, i: mesh.count++, l, cum, t: Math.random() * cum.at(-1), dir: 1, v: l.tipo === 'tram' ? 6 : 7 });
+    const mm = l.tipo === 'tram' ? mt : mb, idx = mm[0].count++; mm[1].count++; mm[2].count++;
+    veicoli.push({ tipo: 'linea', mesh: mm, i: idx, l, cum, t: rnd() * cum.at(-1), dir: 1, v: l.tipo === 'tram' ? 6 : 7, k: l.tipo === 'tram' ? 1.1 : 1.3 });
   });
-  g.add(mb, mt);
+  g.traverse(o => { if (o.isInstancedMesh) o.frustumCulled = false; });
   return g;
 }
 const lung = e => Math.hypot(S.rete.nodi[e.b][0] - S.rete.nodi[e.a][0], S.rete.nodi[e.b][1] - S.rete.nodi[e.a][1]);
@@ -109,7 +251,9 @@ function posa(v, x, y, dx, dy, off) {
   const L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
   _p.set(x + dy * off, Q, -(y - dx * off));
   _q.setFromAxisAngle(_y, Math.atan2(dy, dx));
-  v.mesh.setMatrixAt(v.i, _m.compose(_p, _q, _s));
+  _s.setScalar(v.k || 1);
+  _m.compose(_p, _q, _s);
+  for (const m of v.mesh) m.setMatrixAt(v.i, _m);
 }
 function muoviTraffico(dt) {
   const N = S.rete.nodi;
@@ -121,7 +265,7 @@ function muoviTraffico(dt) {
         v.t -= L;
         const us = v.uscite[v.e.b].filter(e => e.b !== v.e.a);
         const scelte = us.length ? us : v.uscite[v.e.b];
-        if (!scelte.length) { v.t = 0; break; }
+        if (!scelte.length) { const tutti = v.uscite.flat(); v.e = tutti[(Math.random() * tutti.length) | 0]; v.t = 0; break; }   // strada senza uscita (bordo del plastico): riparte altrove
         v.e = scelte[(Math.random() * scelte.length) | 0]; L = lung(v.e);
       }
       const A = N[v.e.a], Bn = N[v.e.b], dx = Bn[0] - A[0], dy = Bn[1] - A[1], f = v.t / (L || 1);
@@ -136,7 +280,7 @@ function muoviTraffico(dt) {
       posa(v, a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, dx, dy, v.l.tipo === 'tram' ? .9 : 2.2);
     }
   }
-  for (const v of veicoli) v.mesh.instanceMatrix.needsUpdate = true;
+  for (const v of veicoli) for (const m of v.mesh) m.instanceMatrix.needsUpdate = true;
 }
 
 // ------------------------------------------------------------------ sollevamento (materiali veri, fascio di luce tenue)
@@ -279,6 +423,7 @@ function impostaMateria(m) {
   const chip = (t, k, fn) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.textContent = t; b.dataset.k = k; b.classList.toggle('on', st[k]);
     b.onclick = () => { st[k] = !st[k]; b.classList.toggle('on', st[k]); fn(st[k]); }; op.append(b); };
   if (m === 'modellazione') {
+    chip('Strade', 'strade', v => mondo.getObjectByName('strade').visible = v);
     chip('Alberi', 'alberi', v => parti.modellazione.getObjectByName('alberi').visible = v);
     chip('Traffico', 'traffico', v => parti.modellazione.getObjectByName('traffico').visible = v);
     chipAzione();
@@ -391,8 +536,7 @@ function eventi(el) {
   el.addEventListener('wheel', e => { const o = attivo(); if (o) { o.zoom = THREE.MathUtils.clamp(o.zoom * (e.deltaY < 0 ? 1.08 : .92), .5, 2.5); $('#zoom').value = o.zoom; e.preventDefault(); } }, { passive: false });
 }
 
-function passo() {
-  const dt = Math.min(orologio.getDelta(), .1);
+function passo(dt = Math.min(orologio.getDelta(), .1)) {
   if (S) { muoviTraffico(dt); animaSollevabili(dt); if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
 }
 
@@ -481,25 +625,113 @@ async function avviaAR() {
   });
 }
 
-// ------------------------------------------------------------------ anteprima senza fotocamera
+// ------------------------------------------------------------------ modello virtuale (senza plastico e senza fotocamera)
+// Il plastico stampato è ricostruito in 3D, bianco, appoggiato sul tappetino dei marker sopra un tavolo:
+// serve a vedere grafica, animazioni e materie prima di avere la stampa. La parte AR non cambia.
+function legno() {                       // venatura del tavolo disegnata su un canvas (nessuna immagine esterna)
+  const c = document.createElement('canvas'); c.width = 512; c.height = 512; const g = c.getContext('2d');
+  g.fillStyle = '#8d6a4b'; g.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 90; i++) {
+    const y = Math.random() * 512, a = .03 + Math.random() * .07;
+    g.strokeStyle = Math.random() < .5 ? `rgba(60,38,20,${a})` : `rgba(190,150,110,${a})`; g.lineWidth = 1 + Math.random() * 4;
+    g.beginPath(); g.moveTo(0, y);
+    for (let x = 0; x <= 512; x += 32) g.lineTo(x, y + Math.sin(x / 90 + i) * 5);
+    g.stroke();
+  }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(3, 3); t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const tour = { attivo: false, t: 0, i: -1 };
+// giro automatico: ogni passo = [durata in s, azione]
+const passiGiro = [
+  [4, () => impostaMateria('modellazione')],
+  [3.5, () => solleva(cas)],
+  [3, () => { giroEsploso = 1; }],
+  [3, () => { giroEsploso = 0; }],
+  [2, () => abbassa(cas)],
+  [4.5, () => impostaMateria('geomatica')],
+  [5, () => nuvF && solleva(nuvF)],
+  [2, () => nuvF && abbassa(nuvF)],
+  [4, () => impostaMateria('informatica')],
+];
+let giroEsploso = null;
+function avviaGiro(on) {
+  tour.attivo = on; tour.t = 0; tour.i = -1; giroEsploso = null;
+  controls.autoRotate = on;
+  const b = $('#opzioni [data-k=giro]'); if (b) { b.classList.toggle('on', on); b.textContent = on ? 'Ferma il giro' : 'Giro automatico'; }
+}
+function passoGiro(dt) {
+  if (!tour.attivo) return;
+  tour.t -= dt;
+  if (tour.t <= 0) { tour.i = (tour.i + 1) % passiGiro.length; const [d, f] = passiGiro[tour.i]; tour.t = d; f(); chipVirtuali(); }
+  if (giroEsploso !== null) {            // l'esploso si apre e si chiude piano, come col cursore
+    const e = $('#esploso'); e.value = THREE.MathUtils.clamp(+e.value + Math.sign(giroEsploso - e.value) * dt * .6, 0, 1);
+  }
+}
+function chipVirtuali() {                // pulsanti propri del modello virtuale, in cima alle opzioni
+  const op = $('#opzioni');
+  if (!op.querySelector('[data-k=giro]')) {
+    const b = document.createElement('button'); b.dataset.k = 'giro'; b.textContent = tour.attivo ? 'Ferma il giro' : 'Giro automatico';
+    b.classList.toggle('on', tour.attivo); b.onclick = () => avviaGiro(!tour.attivo); op.prepend(b);
+  }
+  if (!op.querySelector('[data-k=vista]')) {
+    const b = document.createElement('button'); b.dataset.k = 'vista'; b.textContent = 'Rimetti la vista';
+    b.onclick = () => { volo.da.copy(camera.position); volo.t = 0; }; op.querySelector('[data-k=giro]').after(b);
+  }
+}
+const volo = { t: 1, da: new THREE.Vector3(), a: new THREE.Vector3() };   // ingresso della camera, come avvicinarsi al tavolo
 function avviaAnteprima() {
   st.modo = 'anteprima';
   $('#intro').hidden = true; $('#hud').hidden = false; $('#stato').classList.add('ok');
   renderer = new THREE.WebGLRenderer({ antialias: true }); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(innerWidth, innerHeight); $('#ar').append(renderer.domElement);
-  scene = new THREE.Scene(); scene.background = new THREE.Color(0x1a1f26);
-  camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 1, 6000);
-  camera.position.set(S.W * .5, 520, 380);
-  controls = new OrbitControls(camera, renderer.domElement); controls.target.set(S.W / 2, 0, -S.H / 2); controls.update();
-  plastico.traverse(o => { if (o.isMesh) { o.material = matBianco; o.renderOrder = 0; } });
-  // tavolo e marker, per controllare le posizioni
+  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+  scene = new THREE.Scene();
+  const fondo = new THREE.Color(0x2a2622); scene.background = fondo; scene.fog = new THREE.Fog(fondo, 1800, 4200);
+  camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 10, 8000);
+  const centro = new THREE.Vector3(S.W / 2, 0, -S.H / 2);
+  controls = new OrbitControls(camera, renderer.domElement); controls.target.copy(centro);
+  controls.enableDamping = true; controls.dampingFactor = .08; controls.autoRotateSpeed = .7;
+  controls.minDistance = 180; controls.maxDistance = 2200; controls.maxPolarAngle = Math.PI * .47;
+  volo.a.set(S.W * .5, 330, 160); volo.da.set(S.W * 1.6, 1500, 1500); volo.t = 0;
+  camera.position.copy(volo.da); controls.update();
+
+  // plastico bianco opaco, come il PLA stampato
+  plastico.traverse(o => { if (o.isMesh) { o.material = matBianco; o.renderOrder = 0; o.castShadow = o.receiveShadow = true; } });
+  matBianco.color.set(0xf2f0ec);
+  // ombre: sole sul plastico, caserma e alberi
+  sole.castShadow = true; sole.shadow.mapSize.set(2048, 2048); sole.shadow.bias = -.0015; sole.shadow.normalBias = 1.2;
+  Object.assign(sole.shadow.camera, { left: -650, right: 650, top: 650, bottom: -650, near: 1, far: 2500 });
+  sole.position.set(S.W * -.3, 700, -S.H * .2); sole.intensity = 2.6;
+  parti.modellazione.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+
+  // tappetino dei marker (A0 verticale, come quello da stampare) e tavolo di legno
+  const ox = (841 - S.W) / 2, oy = (1189 - S.H) / 2;
+  const carta = new THREE.Mesh(new THREE.PlaneGeometry(841, 1158), new THREE.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 1 }));
+  carta.rotation.x = -Math.PI / 2; carta.position.set(-ox + 841 / 2, -.4, oy - 1158 / 2); carta.receiveShadow = true; mondo.add(carta);
   const tl = new THREE.TextureLoader();
-  S.marker.forEach(m => { const p = new THREE.Mesh(new THREE.PlaneGeometry(m.lato, m.lato), new THREE.MeshBasicMaterial({ map: tl.load('marker/marker' + m.n + '.png') }));
-    p.rotation.x = -Math.PI / 2; p.position.set(m.x, .1, -m.y); mondo.add(p); });
+  S.marker.forEach(m => { const map = tl.load('marker/marker' + m.n + '.png'); map.colorSpace = THREE.SRGBColorSpace;
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(m.lato, m.lato), new THREE.MeshStandardMaterial({ map, roughness: 1 }));
+    p.rotation.x = -Math.PI / 2; p.position.set(m.x, -.2, -m.y); p.receiveShadow = true; mondo.add(p); });
+  const tavolo = new THREE.Mesh(new THREE.BoxGeometry(2600, 40, 1900), new THREE.MeshStandardMaterial({ map: legno(), roughness: .7 }));
+  tavolo.position.set(S.W / 2, -21.5, -S.H / 2); tavolo.receiveShadow = true; mondo.add(tavolo);
   scene.add(mondo);
+
   addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
   eventi(renderer.domElement); suggerisci();
-  renderer.setAnimationLoop(() => { passo(); controls.update(); renderer.render(scene, camera); });
+  // se si tocca il modello durante il giro, il giro si ferma e si continua a mano
+  renderer.domElement.addEventListener('pointerdown', () => { if (tour.attivo) avviaGiro(false); volo.t = 1; });
+  // i pulsanti delle materie in basso tolgono le opzioni: le rimetto
+  const imposta0 = impostaMateria; window.__ar.impostaMateria = m => { imposta0(m); chipVirtuali(); };
+  document.querySelectorAll('#materie button').forEach(b => b.onclick = () => { if (tour.attivo) avviaGiro(false); imposta0(b.dataset.materia); chipVirtuali(); });
+  chipVirtuali();
+  renderer.setAnimationLoop(() => {
+    const dt = Math.min(orologio.getDelta(), .1);
+    if (volo.t < 1) { volo.t = Math.min(1, volo.t + dt / 2.6); camera.position.lerpVectors(volo.da, volo.a, ease(volo.t)); controls.target.copy(centro); }
+    passoGiro(dt);
+    passo(dt); controls.update(); renderer.render(scene, camera);
+  });
 }
 
 // ------------------------------------------------------------------ avvio
@@ -518,4 +750,4 @@ if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
 }
 if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
 ['gesturestart', 'gesturechange', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-window.__ar = { get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
+window.__ar = { THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
