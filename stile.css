@@ -94,3 +94,15 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
   #pannello .riga input { height: 40px; }
   #pannello .secondario { padding: 14px; font-size: 16px; }
 }
+
+/* regolazione fine della sovrapposizione al plastico stampato (AR) */
+#allinea { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  background: var(--vetro); border: 1px solid var(--bordo); border-radius: 16px; padding: 10px 12px; color: var(--testo);
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); text-align: center; font-size: 12.5px; z-index: 5; }
+#allinea p { margin: 0 0 8px; color: var(--tenue); }
+#allinea #allinea-val { margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+#allinea .griglia { display: grid; grid-template-columns: repeat(4, 48px); gap: 6px; justify-content: center; }
+#allinea button { height: 44px; border-radius: 10px; border: 1px solid var(--bordo); background: rgba(255,255,255,.06); color: var(--testo); font-size: 17px; touch-action: manipulation; }
+#allinea button[data-a=zero], #allinea button.fatto { font-size: 12px; }
+#allinea button.fatto { border-color: var(--ciano); }
+@media (min-width:768px) and (pointer:coarse), (min-width:1000px) { #allinea .griglia { grid-template-columns: repeat(4, 60px); } #allinea button { height: 54px; } }

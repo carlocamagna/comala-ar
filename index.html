@@ -7,7 +7,7 @@
 <title>COMALA in realtà aumentata</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
-<link rel="stylesheet" href="stile.css?v=20261214c">
+<link rel="stylesheet" href="stile.css?v=20261214h">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -53,6 +53,15 @@
     <button id="giu" class="secondario">Rimetti sul plastico</button>
   </div>
   <div id="opzioni"></div>
+  <div id="allinea" hidden>
+    <p>Fai combaciare gli spigoli ciano con gli edifici stampati</p>
+    <div class="griglia">
+      <button data-a="y+">▲</button><button data-a="r+" title="Ruota a sinistra">⟲</button><button data-a="k+" title="Più grande">＋</button><button data-a="z+" title="Più in alto">⤒</button>
+      <button data-a="x-">◀</button><button data-a="x+">▶</button><button data-a="k-" title="Più piccolo">－</button><button data-a="z-" title="Più in basso">⤓</button>
+      <button data-a="y-">▼</button><button data-a="r-" title="Ruota a destra">⟳</button><button data-a="zero">Azzera</button><button data-a="fatto" class="fatto">Fatto</button>
+    </div>
+    <p id="allinea-val"></p>
+  </div>
   <div id="info" hidden></div>
   <nav id="materie">
     <button data-materia="geomatica" style="--c:#0f766e">Geomatica</button>
@@ -61,6 +70,6 @@
   </nav>
 </div>
 
-<script type="module" src="app.js?v=20261214g"></script>
+<script type="module" src="app.js?v=20261214h"></script>
 </body>
 </html>

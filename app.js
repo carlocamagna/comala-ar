@@ -57,12 +57,24 @@ function creaStrade(glb) {
 
 function costruisci(ctx, cas, str) {
   // plastico: in AR maschera invisibile (nasconde ciò che sta dietro alle masse stampate), in anteprima bianco
+  // La maschera NON copre mai le animazioni appoggiate sul plastico: base e fondo delle strade (sotto 2,35 mm) non
+  // nascondono niente, e le masse sono ristrette di 0,4 mm verso l'interno; così nascondono solo ciò che sta
+  // davvero dietro un edificio, anche con piccoli errori di aggancio.
   occlusore = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
-  matBianco = new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: .95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
+  occlusore.onBeforeCompile = sh => {
+    sh.uniforms.uSuolo = { value: S.base + .35 }; sh.uniforms.uRientro = { value: .4 };
+    sh.vertexShader = 'uniform float uRientro; varying float vQuota;\n' + sh.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nvQuota = position.y; transformed -= normalize(normal) * uRientro;');
+    sh.fragmentShader = 'uniform float uSuolo; varying float vQuota;\n' + sh.fragmentShader.replace('void main() {', 'void main() {\nif (vQuota < uSuolo) discard;');
+  };
+  matBianco = new THREE.MeshStandardMaterial({ color: 0xf4f2ee, roughness: .95, flatShading: true, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 });
   plastico = new THREE.Group();
   const ms = []; ctx.traverse(o => { if (o.isMesh) ms.push(o); });
   for (const o of ms) {
-    const g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry; g.computeVertexNormals();
+    // vertici uniti e normali medie: il restringimento della maschera non apre fessure sugli spigoli
+    let g = new THREE.BufferGeometry(); g.setAttribute('position', o.geometry.attributes.position);
+    if (o.geometry.index) g.setIndex(o.geometry.index);
+    g = mergeVertices(g, 1e-3); g.computeVertexNormals();
     const m = new THREE.Mesh(g, occlusore); m.renderOrder = -1; o.updateWorldMatrix(true, false); m.applyMatrix4(o.matrixWorld); plastico.add(m);
   }
   mondo.add(plastico, creaStrade(str), creaCampi(), ...creaIntro(ctx));
@@ -611,7 +623,7 @@ function animaIntro(dt) {
   introU.a.value = intro.t < .75 ? 1 : 1 - (intro.t - .75) / .25;
   anello.position.set(S.W / 2, S.base + .3, -S.H / 2); anello.scale.setScalar(Math.max(.01, R));
   anello.material.opacity = (1 - k) * .9;
-  if (intro.t >= 1) spigoli.visible = anello.visible = false;
+  if (intro.t >= 1) { anello.visible = false; spigoli.visible = !$('#allinea').hidden; if (spigoli.visible) { introU.r.value = 1e6; introU.a.value = 2.5; } }
 }
 
 // ------------------------------------------------------------------ materie e opzioni
@@ -648,6 +660,9 @@ function chipPlastico() {
   b.classList.toggle('on', st.virtuale);
   b.onclick = () => { st.virtuale = !st.virtuale; b.classList.toggle('on', st.virtuale); plasticoVirtuale(st.virtuale); };
   op.prepend(b);
+  const al = document.createElement('button'); al.textContent = 'Allinea'; al.dataset.k = 'allinea';
+  al.onclick = () => mostraAllinea($('#allinea').hidden);
+  op.prepend(al);
 }
 function suggerisci() {
   if (!st.modo) return;
@@ -818,6 +833,7 @@ async function avviaAR() {
   const anc = S.marker.map((m, i) => mind.addAnchor(i));
   dimPunti();
   await mind.start();
+  preparaAllinea();
   eventi(renderer.domElement); eventi(document.querySelector('#ar'));
 
   const Rwc = new THREE.Matrix4(), Rcw = new THREE.Matrix4(), M = new THREE.Matrix4(), stima = new THREE.Matrix4();
@@ -857,7 +873,7 @@ async function avviaAR() {
     // senza marker: con il giroscopio il modello resta fermo per 8 s, senza giroscopio per circa 1 s
     const tieni = conGiro ? performance.now() - tPerso < 8000 : perso < 45;
     if (haStima && tieni) {
-      stima.compose(P, Q, K); mondo.matrix.multiplyMatrices(Rcw, stima); mondo.matrixWorldNeedsUpdate = true; mondo.visible = true;
+      stima.compose(P, Q, K); mondo.matrix.multiplyMatrices(Rcw, stima).multiply(corrM); mondo.matrixWorldNeedsUpdate = true; mondo.visible = true;
       if (n === 0 && agganciato) $('#stato span').textContent = 'Inquadra di nuovo un marker per riallineare';
       else if (n && $('#stato span').textContent.startsWith('Inquadra')) suggerisci();
     } else if (agganciato || (haStima && !tieni)) {
@@ -865,6 +881,37 @@ async function avviaAR() {
       $('#stato span').textContent = 'Inquadra uno dei marker intorno al plastico';
     }
     passo(); renderer.render(scene, camera);
+  });
+}
+
+// ------------------------------------------------------------------ allineamento fine al plastico stampato (solo AR)
+// Piccole correzioni (stampa un po' ritirata, tappetino non perfetto): spostamento 0,5 mm, rotazione 0,2°, scala 0,2 %,
+// quota 0,2 mm. Restano salvate nel telefono (solo comodità: senza salvataggio si riparte da zero).
+const corr = { x: 0, y: 0, z: 0, r: 0, k: 1 }, corrM = new THREE.Matrix4();
+try { Object.assign(corr, JSON.parse(localStorage.getItem('comala-allinea') || '{}')); } catch (e) {}
+function aggiornaCorr() {
+  const cx = S.W / 2, cz = -S.H / 2, t = new THREE.Matrix4();
+  corrM.makeTranslation(cx + corr.x, corr.z, cz - corr.y)
+    .multiply(t.makeRotationY(THREE.MathUtils.degToRad(corr.r))).multiply(new THREE.Matrix4().makeScale(corr.k, corr.k, corr.k))
+    .multiply(new THREE.Matrix4().makeTranslation(-cx, 0, -cz));
+  const v = $('#allinea-val');
+  if (v) v.textContent = `x ${corr.x.toFixed(1)} mm · y ${corr.y.toFixed(1)} mm · rotazione ${corr.r.toFixed(1)}° · scala ${(corr.k * 100).toFixed(1)} % · quota ${corr.z.toFixed(1)} mm`;
+  try { localStorage.setItem('comala-allinea', JSON.stringify(corr)); } catch (e) {}
+}
+function mostraAllinea(on) {
+  $('#allinea').hidden = !on;
+  if (spigoli) { spigoli.visible = on || intro.t < 1; if (on) { introU.r.value = 1e6; introU.a.value = 2.5; } }
+  $('#opzioni [data-k=allinea]')?.classList.toggle('on', on);
+}
+function preparaAllinea() {
+  aggiornaCorr();
+  $('#allinea').addEventListener('click', e => {
+    const a = e.target.closest('button')?.dataset.a; if (!a) return;
+    const passi = { x: .5, y: .5, r: .2, k: .002, z: .2 };
+    if (a === 'zero') Object.assign(corr, { x: 0, y: 0, z: 0, r: 0, k: 1 });
+    else if (a === 'fatto') return mostraAllinea(false);
+    else { const c = a[0], s = a[1] === '+' ? 1 : -1; corr[c] = +(corr[c] + s * passi[c]).toFixed(4); }
+    aggiornaCorr();
   });
 }
 
@@ -1008,4 +1055,4 @@ if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
 }
 if (daLink.includes('anteprima')) pronto.then(() => { impostaMateria(st.materia); avviaAnteprima(); });
 ['gesturestart', 'gesturechange', 'dblclick'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
-window.__ar = { THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
+window.__ar = { plasticoVirtuale, THREE, modelloAuto, get scene() { return scene; }, get camera() { return camera; }, get controls() { return controls; }, S: () => S, st, mondo, sollevabili, impostaMateria, solleva: n => solleva(sollevabili.find(o => o.nome === n)) };
