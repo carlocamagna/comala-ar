@@ -52,24 +52,47 @@ export function suona(on = !inf.play) { inf.play = on; cbs.forEach(f => f()); }
 const vsh = `varying vec3 vN; varying float vY; varying vec3 vW; varying float vNy;
 void main(){ vN = normalize(normalMatrix * normal); vNy = abs(normal.y); vY = position.y; vec4 w = modelMatrix * vec4(position,1.); vW = w.xyz;
 gl_Position = projectionMatrix * viewMatrix * w; }`;
-const fsh = `uniform vec3 uCol; uniform float uLiv, uBase, uTop, uT, uOn;
+const fsh = `uniform vec3 uCol; uniform float uLiv, uBase, uTop, uT, uOn, uS1, uS2;
 varying vec3 vN; varying float vY; varying vec3 vW; varying float vNy;
+// riga orizzontale sottile alla frazione q dell'altezza (0 = base, 1 = cima della teca), solo sulle pareti
+float riga(float q, float spess) { return smoothstep(spess * (uTop - uBase), 0., abs(vY - mix(uBase, uTop, q))) * (1. - vNy); }
 void main(){
   float l = .55 + .45 * max(dot(normalize(vN), normalize(vec3(.4,.8,.45))), 0.);
   float f = mix(uBase, uTop, uLiv);
+  float tratt = step(.45, fract((vW.x + vW.z) * .22));                // tratteggio delle soglie
+  float s1 = riga(uS1, .018) * tratt, s2 = riga(uS2, .018) * tratt;
+  float tacche = max(riga(.04 + .96 * .25, .008), max(riga(.04 + .96 * .5, .008), riga(.04 + .96 * .75, .008)));
   if (vY < f) {
+    // parte piena: colore del livello, più intenso in alto, con il pelo chiaro che ondeggia
     float g = (vY - uBase) / max(f - uBase, .001);
-    vec3 c = uCol * (.55 + .45 * g) * l + uCol * .25;
+    vec3 c = uCol * (.5 + .5 * g) * l + uCol * .3;
     float onda = .5 + .5 * sin(uT * 3. + vW.x * .3 + vW.z * .3);
-    float bordo = smoothstep(f - .9, f, vY);                       // pelo della luce più chiaro, ondeggia
-    c = mix(c, vec3(1.) * .9 + uCol * .3, bordo * (.55 + .25 * onda));
-    gl_FragColor = vec4(c, .93 * uOn);
+    float bordo = smoothstep(f - 1.2, f, vY);
+    c = mix(c, vec3(1.) * .95 + uCol * .25, bordo * (.6 + .3 * onda));
+    c = mix(c, vec3(1.), tacche * .25);
+    gl_FragColor = vec4(c, .95 * uOn);
   } else {
-    vec3 c = mix(vec3(.9, .94, 1.), uCol, .45) * l;              // vetro tinto del colore del livello
-    float spig = smoothstep(uTop - .6, uTop, vY) * (1. - vNy);    // filo luminoso in cima, solo sulle pareti
-    gl_FragColor = vec4(mix(c, uCol + .35, spig * .7), (.3 + spig * .5 + vNy * .12) * uOn);
+    // parte vuota: vetro quasi incolore (contrasto netto con la parte piena), tacche e soglie come su un misurino
+    vec3 c = mix(vec3(.92, .95, 1.), uCol, .12) * l;
+    float spig = smoothstep(uTop - .6, uTop, vY) * (1. - vNy);
+    c = mix(c, uCol + .35, spig * .7);
+    c = mix(c, vec3(1.), tacche * .6);
+    c = mix(c, vec3(.95, .71, .11), s1); c = mix(c, vec3(.94, .29, .29), s2);
+    gl_FragColor = vec4(c, (.24 + spig * .5 + vNy * .08 + tacche * .4 + (s1 + s2) * .75) * uOn);
   }
 }`;
+// superficie della «luce» dentro la teca: sale e scende con le persone, con cerchi che si allargano
+const vshS = `varying vec2 vP; void main(){ vP = (modelMatrix * vec4(position,1.)).xz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`;
+const fshS = `uniform vec3 uCol; uniform vec2 uC; uniform float uT, uR, uOn, uMove; varying vec2 vP;
+void main(){
+  float d = length(vP - uC) / uR;
+  float anelli = .5 + .5 * sin(d * 18. - uT * (2. + 6. * uMove));
+  vec3 c = mix(uCol * 1.1, vec3(1.), .1 + .3 * anelli);
+  gl_FragColor = vec4(c, (.75 + .2 * anelli) * uOn);
+}`;
+// punto dentro il poligono (prima corona dell'impronta)
+function dentro(r, x, y) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j];
+  if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
 function creaEdificio(e, i) {
   const forme = e.anelli.map(r => new T.Shape(r.map(([x, y]) => new T.Vector2(x, y))));
   const base = A.S.base, top = e.h + .25;
@@ -79,7 +102,9 @@ function creaEdificio(e, i) {
   g.computeBoundingBox(); const c = g.boundingBox.getCenter(new T.Vector3());
   const k = 1 + .7 / Math.max(1, g.boundingBox.max.x - g.boundingBox.min.x);
   g.translate(-c.x, 0, -c.z); g.scale(k, 1, k); g.translate(c.x, 0, c.z);
-  const u = { uCol: { value: new T.Color(LIV[0].c) }, uLiv: { value: 0 }, uBase: { value: base }, uTop: { value: top }, uT: { value: 0 }, uOn: { value: 1 } };
+  const max = Math.max(...e.serie), fr = v => .04 + .96 * Math.min(1, v / max);
+  const u = { uCol: { value: new T.Color(LIV[0].c) }, uLiv: { value: 0 }, uBase: { value: base }, uTop: { value: top }, uT: { value: 0 }, uOn: { value: 1 },
+    uS1: { value: fr(e.soglie[0]) }, uS2: { value: fr(e.soglie[1]) } };
   const mat = new T.ShaderMaterial({ uniforms: u, vertexShader: vsh, fragmentShader: fsh, transparent: true, depthWrite: true,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   const teca = new T.Mesh(g, mat); teca.renderOrder = 2; teca.userData.tocca = true;
@@ -87,12 +112,28 @@ function creaEdificio(e, i) {
   const onda = new T.Mesh(new T.RingGeometry(.92, 1, 64), new T.MeshBasicMaterial({ color: LIV[0].c, transparent: true, opacity: 0, depthWrite: false, side: T.DoubleSide }));
   onda.rotation.x = -Math.PI / 2; onda.position.set(e.centro[0], base + .2, -e.centro[1]);
   const r0 = Math.max(g.boundingBox.max.x - g.boundingBox.min.x, g.boundingBox.max.z - g.boundingBox.min.z) / 2;
-  const cont = new T.Group(); cont.add(teca, onda);
+  // superficie della luce (stessa impronta della teca)
+  const gs = A.unisci(forme.map(sh => { const q = new T.ShapeGeometry(sh).toNonIndexed(); q.deleteAttribute('uv'); q.deleteAttribute('normal'); return q; }));
+  gs.rotateX(-Math.PI / 2); gs.translate(-c.x, 0, -c.z); gs.scale(k * .985, 1, k * .985); gs.translate(c.x, 0, c.z);
+  const uS = { uCol: u.uCol, uC: { value: new T.Vector2(c.x, c.z) }, uT: u.uT, uR: { value: Math.max(10, (g.boundingBox.max.x - g.boundingBox.min.x) / 2) }, uOn: u.uOn, uMove: { value: 0 } };
+  const pelo = new T.Mesh(gs, new T.ShaderMaterial({ uniforms: uS, vertexShader: vshS, fragmentShader: fshS, transparent: true, depthWrite: false, side: T.DoubleSide }));
+  pelo.renderOrder = 1;   // prima della teca: il vetro del tetto la lascia vedere
+  // bolle: persone che entrano (salgono fino alla superficie) o escono (scendono); punti scelti dentro l'impronta
+  const NB = 70, pti = [], r0b = e.anelli[0];
+  const bx = g.boundingBox; for (let t = 0; pti.length < 120 && t < 4000; t++) {
+    const x = bx.min.x + Math.random() * (bx.max.x - bx.min.x), y = -(bx.min.z + Math.random() * (bx.max.z - bx.min.z));
+    if (dentro(r0b, x, y)) pti.push([x, y]); }
+  const bolle = new T.InstancedMesh(new T.SphereGeometry(1.1, 10, 8), new T.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending }), NB);
+  bolle.count = 0; bolle.frustumCulled = false; bolle.renderOrder = 1;
+  for (let q = 0; q < NB; q++) bolle.setColorAt(q, new T.Color(0));
+  // spigoli del vetro: la teca si legge come un contenitore
+  const spigoli = new T.LineSegments(new T.EdgesGeometry(g, 35), new T.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: .55, depthWrite: false }));
+  spigoli.renderOrder = 3; spigoli.raycast = () => {};
+  const cont = new T.Group(); cont.add(teca, pelo, bolle, spigoli, onda);
   const o = A.sollevabile('inf-' + e.bn, cont, e.centro, { forma: A.fascioDaImpronta(e.anelli), alza: 34, scala: 1.5 });
   gruppo.add(o.radice);
   const tg = targa(512, 300); gruppo.add(tg.sprite);
-  const max = Math.max(...e.serie);
-  return { e, o, teca, u, onda, r0, tg, max, top, ultimo: null, ondaT: 1, liv: 0, livV: 0 };
+  return { e, o, teca, u, uS, pelo, base, bolle, pti, vive: [], onda, r0, tg, max, top, ultimo: null, ondaT: 1, liv: 0, livV: 0 };
 }
 function livello(e, v) { return v < e.soglie[0] ? 0 : v < e.soglie[1] ? 1 : 2; }
 // colore continuo tra le soglie (verde → giallo → rosso), così il passaggio si vede crescere
@@ -155,7 +196,7 @@ function disegnaTarga(E, v, dv, ora) {
   x.strokeStyle = 'rgba(255,255,255,.55)'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(px(i), gy - 4); x.lineTo(px(i), gy + gh); x.stroke();
   x.beginPath(); x.arc(px(i), py(v), 7, 0, 7); x.fillStyle = '#fff'; x.fill(); x.lineWidth = 3; x.strokeStyle = hex(LIV[L].c); x.stroke();
   x.font = font(16); x.fillStyle = '#6f7d8a'; x.textAlign = 'left'; x.fillText('0', gx, gy + gh + 14); x.textAlign = 'center'; x.fillText('12', gx + gw / 2, gy + gh + 14); x.textAlign = 'right'; x.fillText('24', gx + gw, gy + gh + 14);
-  x.textAlign = 'left'; x.fillStyle = hex(LIV[L].c); x.font = font(18, 600); x.fillText(LIV[L].nome, gx + 34, gy + gh + 14);
+  x.textAlign = 'left'; x.fillStyle = hex(LIV[L].c); x.font = font(18, 600); x.fillText(`${LIV[L].nome} · pieno al ${Math.round(100 * v / E.max)} %`, gx + 34, gy + gh + 14);
   E.tg.tex.needsUpdate = true;
 }
 function disegnaOrologio() {
@@ -312,6 +353,9 @@ export function aggiorna(dt, forza = false) {
       if (inf.play && inf.persone && dv !== 0 && !forza) {
         const n = Math.min(9, Math.max(1, Math.round(Math.abs(dv) / 5)));
         for (let k = 0; k < n; k++) setTimeout(() => lancia(E, dv > 0), k / n * 1000 / inf.vel);
+        const nb = Math.min(14, Math.max(2, Math.round(Math.abs(dv) / 2)));
+        for (let q = 0; q < nb; q++) E.vive.push({ p: E.pti[(Math.random() * E.pti.length) | 0], t: -Math.random() * .9 / inf.vel * 2, su: dv > 0, dur: 1.3 + Math.random() * .6 });
+        if (E.vive.length > 70) E.vive.splice(0, E.vive.length - 70);
         if (Math.abs(dv) >= 8) { E.ondaT = 0; E.onda.material.color.setHex(dv > 0 ? 0x3ddc84 : 0xf5a524); }
       }
       E.liv = v / Math.max(E.max, 1);
@@ -320,6 +364,9 @@ export function aggiorna(dt, forza = false) {
     // riempimento e colore scorrono morbidi verso il valore del quarto d'ora
     E.livV += (E.liv - E.livV) * (1 - Math.exp(-dt * 5)); if (forza) E.livV = E.liv;
     E.u.uLiv.value = .04 + .96 * E.livV; E.u.uT.value = tempo;
+    const hF = E.base + (E.top - E.base) * E.u.uLiv.value;
+    E.pelo.position.y = hF; E.uS.uMove.value += ((Math.abs(E.liv - E.livV) > .002 ? 1 : 0) - E.uS.uMove.value) * Math.min(1, dt * 3);
+    muoviBolle(E, dt, hF);
     if (E.colT) E.u.uCol.value.lerp(E.colT, forza ? 1 : 1 - Math.exp(-dt * 4));
     E.ondaT = Math.min(1, E.ondaT + dt / 1.6);
     const r = E.r0 * (1 + E.ondaT * .9); E.onda.scale.set(r, r, 1); E.onda.material.opacity = (1 - E.ondaT) * .7;
@@ -355,6 +402,20 @@ export function aggiorna(dt, forza = false) {
   if ((cambiato || forza) && orologio.sprite.visible) disegnaOrologio();
   if (pedoni) muoviPedoni(dt);
   if (cambiato) { inf.ultimo = i; cbs.forEach(f => f(true)); }
+}
+let _mb, _cb, _bi;
+function muoviBolle(E, dt, hF) {
+  if (!_mb) { _mb = new T.Matrix4(); _cb = new T.Color(); _bi = new T.Color(1, 1, 1); }
+  let n = 0;
+  E.vive = E.vive.filter(b => (b.t += dt / b.dur) < 1);
+  for (const b of E.vive) {
+    if (b.t < 0) continue;
+    const a = Math.sin(Math.PI * b.t);                          // compare e svanisce
+    const y = b.su ? E.base + .5 + (hF - E.base - .5) * b.t : hF - (hF - E.base - .5) * b.t;
+    _mb.makeTranslation(b.p[0] + Math.sin(b.t * 9 + b.p[1]) * .4, y, -b.p[1]); E.bolle.setMatrixAt(n, _mb);
+    E.bolle.setColorAt(n, _cb.copy(E.u.uCol.value).lerp(_bi, .5).multiplyScalar(a * 1.2)); n++;
+  }
+  E.bolle.count = n; E.bolle.instanceMatrix.needsUpdate = true; if (E.bolle.instanceColor) E.bolle.instanceColor.needsUpdate = true;
 }
 const THREE_clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 export function mostra(on) { if (!inf.pronta) return; if (!on) { inf.play = false; pedoni.vivi = []; } }

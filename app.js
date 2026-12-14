@@ -782,7 +782,7 @@ function seguiEdificio(dt) {
   fuocoDi(o, _g); const R = INF.raggioDi(o) * o.pivot.scale.x;
   _d.copy(camera.position).sub(controls.target); _d.y = 0; if (_d.lengthSq() < 1e-6) _d.set(0, 0, 1); _d.normalize();
   _d.multiplyScalar(Math.cos(.7)).add(new THREE.Vector3(0, Math.sin(.7), 0));
-  const dist = Math.max(controls.minDistance * 1.5, R / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * .95);
+  const dist = Math.max(controls.minDistance * 1.5, R / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.1);
   camera.position.lerp(_g.clone().addScaledVector(_d, dist), 1 - Math.exp(-dt * 3));
 }
 // volo della camera della scena (anteprima)
