@@ -591,6 +591,7 @@ async function vaiVera(on) {
       cielo.visible = false; scene.fog = null;
     }
     if (kpiMesh) kpiMesh.visible = !on && !!st.kpi;
+    A.scalaReale(on);
     mostraPlasticoVirtuale(st.virtuale); aggiornaSole(); A.dimPunti();
   });
   disegnaMenu();

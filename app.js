@@ -23,7 +23,9 @@ async function carica() {
   S = await (await fetch(dato('scena.json'))).json();
   B = S.base; Q = S.quota_strade;
   const gl = new GLTFLoader();
-  const [ctx, cas, str] = await Promise.all(['contesto.glb', 'caserma.glb', 'strade.glb'].map(u => gl.loadAsync(dato(u))));
+  const [ctx, cas, str, cc0] = await Promise.all(['contesto.glb', 'caserma.glb', 'strade.glb', 'cc0.glb'].map(u => gl.loadAsync(dato(u))));
+  // veicoli e persone low poly (Quaternius, CC0; cc0_ar.py): CC[modello] = { carr, vetri, det } geometrie in metri
+  cc0.scene.traverse(o => { if (o.isMesh) { const [m, p] = o.name.split('|'); (CC[m] ??= {})[p] = o.geometry; } });
   costruisci(ctx.scene, cas.scene, str.scene);
   $('#carica').textContent = '';
 }
@@ -157,6 +159,13 @@ function creaAlberi() {
 // Ogni veicolo è fatto di più parti instanziate con la stessa posizione: carrozzeria (colore per veicolo),
 // vetri scuri riflettenti e dettagli (ruote, fari, fanali, griglia) con i loro colori.
 const veicoli = [];
+const CC = {};
+// geometrie CC0 nel formato di istanze(): carrozzeria (tinta per istanza), vetri, dettagli (colori dei materiali)
+function modelloCC(nome) {
+  const m = CC[nome]; if (!m) return null;
+  const vuota = () => { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([], 3)); return g; };
+  return { carr: m.carr || vuota(), vetri: m.vetri || vuota(), det: m.det || vuota(), L: 0 };
+}
 function profilo(pt) { const s = new THREE.Shape(); s.moveTo(...pt[0]); pt.slice(1).forEach(p => p.length === 4 ? s.quadraticCurveTo(...p) : s.lineTo(...p)); return s; }
 function estrudi(shape, largh, smusso = .06) {
   const g = new THREE.ExtrudeGeometry(shape, { depth: largh - 2 * smusso, bevelEnabled: true, bevelThickness: smusso, bevelSize: smusso, bevelSegments: 1, curveSegments: 4 });
@@ -235,23 +244,23 @@ function creaTraffico() {
   });
   const archi = uscite.flat();
   const E = 1.35;                                                      // veicoli un po' più grandi del vero, per leggerli
-  const tipi = ['berlina', 'utilitaria', 'SUV'];
+  const tipi = CC.NormalCar1 ? ['NormalCar1', 'NormalCar2', 'SUV', 'SportsCar', 'Taxi'] : ['berlina', 'utilitaria', 'SUV'];
   const nAuto = Math.min(80, archi.length), perTipo = tipi.map(() => 0);
-  const quale = Array.from({ length: nAuto }, () => (rnd() * 3) | 0); quale.forEach(t => perTipo[t]++);
+  const quale = Array.from({ length: nAuto }, () => (rnd() * tipi.length) | 0); quale.forEach(t => perTipo[t]++);
   const tinte = [0xd8d8d6, 0x232426, 0x8f979f, 0x9e1b1b, 0x1d3f73, 0xf2f2ef, 0x4f555c, 0x6b7f66, 0xb9a98c];
   const matCarr = new THREE.MeshStandardMaterial({ roughness: .32, metalness: .45 });
-  const gruppi = tipi.map((t, j) => { const mm = istanze(modelloAuto(t), perTipo[j], matCarr); mm.forEach(x => { x.count = 0; g.add(x); }); return mm; });
+  const gruppi = tipi.map((t, j) => { const mm = istanze(modelloCC(t) || modelloAuto(t), perTipo[j], matCarr); mm.forEach(x => { x.count = 0; g.add(x); }); return mm; });
   const c = new THREE.Color();
   for (let i = 0; i < nAuto; i++) {
     const mm = gruppi[quale[i]], idx = mm[0].count++; mm[1].count++; mm[2].count++;
-    mm[0].setColorAt(idx, c.set(tinte[(rnd() * tinte.length) | 0]));
+    mm[0].setColorAt(idx, c.set(tipi[quale[i]] === 'Taxi' ? 0xf4f4f0 : tinte[(rnd() * tinte.length) | 0]));   // taxi di Torino: bianchi
     const e = archi[(rnd() * archi.length) | 0];
     veicoli.push({ tipo: 'auto', mesh: mm, i: idx, e, t: rnd() * lung(e), v: 7 + rnd() * 5, uscite, k: E });
   }
   // bus e tram GTT sulle loro linee, avanti e indietro
   const linee = S.linee.filter(l => l.ok !== 0);
-  const mb = istanze(modelloBus(12, 2.55, 3.1), linee.length, new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: .4, metalness: .2 }));
-  const mt = istanze(modelloBus(28, 2.4, 3.4), linee.length, new THREE.MeshStandardMaterial({ color: 0xe8762c, roughness: .4, metalness: .2 }));
+  const mb = istanze(modelloCC('Bus') || modelloBus(12, 2.55, 3.1), linee.length, new THREE.MeshStandardMaterial({ color: 0xf2b705, roughness: .4, metalness: .2 }));
+  const mt = istanze(modelloCC('Tram') || modelloBus(28, 2.4, 3.4), linee.length, new THREE.MeshStandardMaterial({ color: 0xe8762c, roughness: .4, metalness: .2 }));
   [...mb, ...mt].forEach(x => { x.count = 0; g.add(x); });
   linee.forEach(l => {
     const cum = [0]; for (let j = 1; j < l.punti.length; j++) cum.push(cum[j - 1] + Math.hypot(l.punti[j][0] - l.punti[j - 1][0], l.punti[j][1] - l.punti[j - 1][1]));
@@ -330,6 +339,12 @@ function personaSeduta() {                              // guarda +x, seduta su 
   const ch = new THREE.SphereGeometry(.112, 10, 6, 0, Math.PI * 2, 0, Math.PI * .55); ch.rotateZ(.35); ch.translate(-.012, 1.215, 0); capelli.push(ch.toNonIndexed());
   return [maglia, pantaloni, pelle, capelli].map(unisci);
 }
+let scalaDehors = () => {};
+// vista 1:1 (visore): veicoli e persone alla grandezza vera; sul plastico restano ingranditi per leggerli
+function scalaReale(on) {
+  veicoli.forEach(v => { v.k0 ??= v.k; v.k = on ? 1 : v.k0; });
+  scalaDehors(on ? 1 : 1.4);
+}
 function creaDehors() {
   const g = new THREE.Group(); g.name = 'dehors';
   const D = S.dehors; if (!D) return g;
@@ -341,9 +356,26 @@ function creaDehors() {
                  [0x3b4f72, 0x1f1f22, 0xb8a684, 0x5b5e63, 0x2f3f5c, 0x34363a],
                  [0xf1c7a5, 0xe5b48f, 0xc68a62, 0x8d5a3b, 0xf3d2b8],
                  [0x2a1d14, 0x4a3020, 0x141414, 0x8a6a3a, 0x6b4a2b, 0x2a1d14]];
-  const geo = personaSeduta(), n = D.persone.length;
-  const mesh = geo.map(gg => new THREE.InstancedMesh(gg, new THREE.MeshStandardMaterial({ roughness: .85 }), n));
-  D.persone.forEach(([x, y, r], i) => mesh.forEach((m, j) => { posa(m, i, x, y, r); m.setColorAt(i, c.set(tinte[j][(rnd() * tinte[j].length) | 0])); }));
+  let mesh;
+  if (CC.Male_Sitting && CC.Female_Sitting) {            // persone CC0 (Quaternius): metà uomini, metà donne, magliette diverse
+    const chi = D.persone.map(() => rnd() < .5 ? 'Male_Sitting' : 'Female_Sitting');
+    mesh = [];
+    for (const k of ['Male_Sitting', 'Female_Sitting']) {
+      const lista = D.persone.filter((_, i) => chi[i] === k); if (!lista.length) continue;
+      const ma = new THREE.InstancedMesh(CC[k].carr, new THREE.MeshStandardMaterial({ roughness: .85 }), lista.length);
+      const md = new THREE.InstancedMesh(CC[k].det, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .8 }), lista.length);
+      lista.forEach(([x, y, r], i) => { posa(ma, i, x, y, r); posa(md, i, x, y, r); ma.setColorAt(i, c.set(tinte[0][(rnd() * tinte[0].length) | 0])); });
+      ma.userData.lista = md.userData.lista = lista; mesh.push(ma, md);
+    }
+  } else {
+    const geo = personaSeduta(), n = D.persone.length;
+    mesh = geo.map(gg => new THREE.InstancedMesh(gg, new THREE.MeshStandardMaterial({ roughness: .85 }), n));
+    D.persone.forEach(([x, y, r], i) => mesh.forEach((m, j) => { posa(m, i, x, y, r); m.setColorAt(i, c.set(tinte[j][(rnd() * tinte[j].length) | 0])); }));
+    mesh.forEach(m => m.userData.lista = D.persone);
+  }
+  tav.userData.lista = D.tavoli;
+  // vista 1:1 del visore: tavoli e persone alla grandezza vera (sul plastico sono 1,4 volte il vero, per leggerli)
+  scalaDehors = k => { sc.setScalar(k); for (const m of [tav, ...mesh]) { m.userData.lista.forEach(([x, y, r], i) => posa(m, i, x, y, r)); m.instanceMatrix.needsUpdate = true; } };
   g.add(tav, ...mesh);
   g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   return g;
@@ -442,7 +474,7 @@ function creaArredi() {
   inst(unisci([asta([0, 0, 0], [0, 5.5, 0], .07), blocco(.4, .55, .4, 0, 5.75, 0)]), new THREE.MeshStandardMaterial({ color: 0x2c2f33, roughness: .6, metalness: .4 }),
        A.lampioni, (m, i, xy) => posa(m, i, xy[0], xy[1], 0, B, 1.3));
   if (A.pullman.length) {
-    const mod = modelloBus(12, 2.55, 3.6), mm = istanze(mod, A.pullman.length, new THREE.MeshStandardMaterial({ color: 0x5aa72f, roughness: .35, metalness: .3 }));
+    const mod = modelloCC('Bus') || modelloBus(12, 2.55, 3.6), mm = istanze(mod, A.pullman.length, new THREE.MeshStandardMaterial({ color: 0x5aa72f, roughness: .35, metalness: .3 }));
     A.pullman.forEach((b, i) => mm.forEach(m => posa(m, i, b.xy[0], b.xy[1], b.a, Q, 1.1))); g.add(...mm);
   }
   g.traverse(o => { if (o.isMesh && o.name !== 'recinzione') o.castShadow = true; });
@@ -1492,7 +1524,7 @@ async function preparaVisore() {
       THREE, mondo, parti, st, dato, unisci, ease, sollevabili,
       get S() { return S; }, get plastico() { return plastico; }, get sole() { return sole; },
       get cas() { return cas; }, get nuvF() { return nuvF; }, esploso: $('#esploso'),
-      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti,
+      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale,
       imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
     });
     msg.textContent = 'Pronto. Mettiti davanti al plastico, dal lato dei marker 1 e 2.';
