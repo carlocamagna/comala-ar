@@ -7,7 +7,7 @@
 <title>COMALA in realtà aumentata</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
-<link rel="stylesheet" href="stile.css?v=20261214i">
+<link rel="stylesheet" href="stile.css?v=20261214r">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -46,11 +46,11 @@
 <div id="hud" hidden>
   <div id="stato"><i></i><span>Inquadra uno dei marker intorno al plastico</span></div>
   <div id="pannello" hidden>
-    <p id="suggerimento">Resta ferma: girale intorno e avvicinati per vederla da vicino</p>
+    <p id="suggerimento" hidden>Resta ferma: girale intorno e avvicinati per vederla da vicino</p>
     <label class="riga" hidden>Ruota <input id="ruota" type="range" min="-180" max="180" step="1" value="0"></label>
     <label class="riga" hidden>Dimensione <input id="zoom" type="range" min="0.5" max="2.5" step="0.01" value="1"></label>
     <label class="riga" id="riga-esploso">Esploso <input id="esploso" type="range" min="0" max="1" step="0.01" value="0"></label>
-    <button id="giu" class="secondario">Rimetti sul plastico</button>
+    <button id="giu" class="secondario" hidden>Rimetti sul plastico</button>
   </div>
   <div id="opzioni"></div>
   <div id="allinea" hidden>
@@ -85,6 +85,6 @@
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason || {}; mostra((r.message || String(r)) + (r.stack ? '\n' + String(r.stack).split('\n').slice(0, 3).join('\n') : '')); });
 })();
 </script>
-<script type="module" src="app.js?v=20261214q"></script>
+<script type="module" src="app.js?v=20261214r"></script>
 </body>
 </html>

@@ -673,13 +673,15 @@ function suggerisci() {
 // ------------------------------------------------------------------ sollevamento, rotazione, esploso
 function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.ricompatta = null; o.fascio.visible = true;
   $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0;
-  if (o === cas) bordiVisibili(true); $('#pannello').hidden = false; $('#riga-esploso').hidden = o !== cas; aggiornaAzione(); }
+  // pannello piccolo in basso a sinistra, solo per l'esploso della caserma (per rimetterla c'è il pulsante a destra)
+  if (o === cas) bordiVisibili(true); $('#pannello').hidden = o !== cas; $('#riga-esploso').hidden = o !== cas; aggiornaAzione();
+  $('#stato span').textContent = 'Resta ferma: girale intorno e avvicinati'; }
 function abbassa(o) {
   $('#pannello').hidden = true;
   // caserma esplosa: prima i piani si ricompattano (1,2 s), poi scende sul plastico
   const esp = +$('#esploso').value;
   if (o === cas && o.su && esp > .01) { o.ricompatta = { da: esp, t: 0 }; aggiornaAzione(); return; }
-  o.su = false; o.ricompatta = null; $('#esploso').value = 0; aggiornaAzione();
+  o.su = false; o.ricompatta = null; $('#esploso').value = 0; aggiornaAzione(); suggerisci();
 }
 $('#ruota').oninput = e => { const o = attivo(); if (o) { o.rot = +e.target.value * Math.PI / 180; o.vel = 0; } };
 $('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value; };

@@ -56,12 +56,12 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
 #opzioni button.azione { color: var(--testo); border-color: #f4f2ee; }
 #opzioni button.on { color: var(--testo); border-color: var(--ciano); }
 #pannello {
-  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 80px);
-  width: min(92vw, 380px); background: var(--vetro); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
-  border: 1px solid rgba(94, 231, 255, .4); border-radius: 16px; padding: 12px 14px; display: grid; gap: 10px;
+  position: absolute; left: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  width: min(46vw, 220px); background: var(--vetro); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(94, 231, 255, .4); border-radius: 14px; padding: 6px 12px; display: grid; gap: 6px;
 }
 #suggerimento { margin: 0; font-size: 12.5px; color: var(--ciano); text-align: center; }
-#pannello .riga { display: grid; grid-template-columns: 6.5em 1fr; gap: 10px; align-items: center; font-size: 14px; }
+#pannello .riga { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; font-size: 14px; }
 #pannello .riga input { accent-color: var(--ciano); width: 100%; height: 28px; }
 #info {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(88vw, 360px);
@@ -87,10 +87,10 @@ h1 span { font-weight: 400; color: var(--tenue); font-size: 26px; }
   #opzioni button { font-size: 15px; padding: 11px 18px; }
   #materie { gap: 8px; padding: 8px; border-radius: 20px; bottom: calc(env(safe-area-inset-bottom, 0px) + 20px); }
   #materie button { font-size: 17px; padding: 13px 22px; border-radius: 14px; }
-  #pannello { width: min(70vw, 520px); padding: 16px 20px; gap: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 100px); }
+  #pannello { left: 18px; width: min(40vw, 300px); padding: 8px 16px; gap: 8px; bottom: calc(env(safe-area-inset-bottom, 0px) + 100px); }
   #suggerimento { font-size: 14px; }
   #gesti { font-size: 16px; width: min(70vw, 560px); }
-  #pannello .riga { font-size: 16px; grid-template-columns: 7em 1fr; }
+  #pannello .riga { font-size: 16px; grid-template-columns: auto 1fr; }
   #pannello .riga input { height: 40px; }
   #pannello .secondario { padding: 14px; font-size: 16px; }
 }
