@@ -543,7 +543,10 @@ function creaCaserma(gltf) {
     (strati[+i] ??= new THREE.Group()).add(m);
   }
   strati.forEach(s => s && g.add(s));
-  cas = sollevabile('caserma', g, S.caserma.centro, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.15 });
+  // centro di rotazione: punto medio orizzontale della caserma (riquadro del modello in pianta)
+  const bb = new THREE.Box3().setFromObject(g);
+  S.caserma.perno = bb.isEmpty() ? S.caserma.centro : [(bb.min.x + bb.max.x) / 2, -(bb.min.z + bb.max.z) / 2];
+  cas = sollevabile('caserma', g, S.caserma.perno, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.15 });
   return cas.radice;
 }
 function bordiVisibili(on) { strati.forEach(s => s && s.children.forEach(m => m.userData.bordi.visible = on)); }
@@ -587,7 +590,7 @@ async function caricaNuvole() {
     casG.traverse(o => { if (o.isLineSegments) o.visible = false; else if (o.isMesh) o.material = matNeutro; });
     casG.position.set(0, 0, 0); casG.children.forEach(s => s.position.y = 0);
     const gruppo = new THREE.Group(); gruppo.add(casG, fac);
-    nuvF = sollevabile('facciata', gruppo, S.caserma.centro, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.4 });
+    nuvF = sollevabile('facciata', gruppo, S.caserma.perno || S.caserma.centro, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.4 });
     nuvF.punti = fac; gruppo.visible = false;
     // bersaglio invisibile per il tocco: tutta l'impronta della caserma
     const [x0, y0, x1, y1] = S.caserma.bounds;

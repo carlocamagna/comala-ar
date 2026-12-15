@@ -1,12 +1,12 @@
 // COMALA sul visore Meta Quest (WebXR, 14/12/2026). Stessa scena della web app (app.js), vista nel visore:
 //  · plastico vero visto attraverso le telecamere del visore (passthrough), modello agganciato toccando 2 angoli;
 //    l'aggancio resta salvato nel visore (ancora persistente), così il set per i professori si prepara una volta;
-//  · mani o controller: si indica e si pizzica (o si preme il grilletto); menu sul palmo sinistro (o sul controller);
+//  · mani o controller: si indica e si pizzica (o si preme il grilletto); menu accanto al plastico (si trascina e si riduce);
 //  · caserma sollevata: si afferra e si gira, con due mani si esplode;
 //  · KPI sulle masse (Modellazione), ombre con il sole vero di Torino, vista 1:1 davanti alla facciata dell'area 2.
 // Unità: nel mondo XR metri; il modello (mondo) resta in mm del plastico (1 m reale = 1 mm), scalato di 0,001.
 let T, A, renderer, scene, camera, sessione, rif;
-const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true, senza: false };
+const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true, senza: false, rotP: 0, ridotto: false };
 const ancora = { g: null, xr: null, chiesta: null, mat: null };
 let vera, cielo, buio, catcher, tappeto, kpiMesh, kpiDati, scheda, menu, avvisoP, guida;
 const ingressi = [];                         // { i, src, ctrl, grip, mano, raggio, punto, hover, premuto, presa }
@@ -18,6 +18,8 @@ export async function avvia(api) {
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight);
   renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor');
+  renderer.xr.setFramebufferScaleFactor(.85);          // risoluzione un po' più bassa: il modello gira fluido
+  renderer.shadowMap.autoUpdate = false;               // ombre ricalcolate solo ogni tanto (vedi fotogramma)
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
   document.getElementById('ar').append(renderer.domElement);
@@ -45,6 +47,7 @@ export async function entra() {
   const opz = { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'anchors', 'plane-detection', 'hit-test'] };
   sessione = await navigator.xr.requestSession('immersive-ar', opz);
   await renderer.xr.setSession(sessione);
+  try { renderer.xr.setFoveation(1); } catch (e) {}
   rif = renderer.xr.getReferenceSpace();
   sessione.addEventListener('end', () => { st.fase = 'fuori'; document.getElementById('visore-pagina').hidden = false; });
   document.getElementById('visore-pagina').hidden = true;
@@ -69,17 +72,13 @@ function preparaScena() {
   const matOmbra = new T.ShadowMaterial({ opacity: .32, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   plastico.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; const m = new T.Mesh(o.geometry, matOmbra); m.applyMatrix4(o.matrix); m.receiveShadow = true; m.renderOrder = 1; catcher.add(m); } });
   mondo.add(catcher);
-  // senza plastico stampato: tappetino dei marker (A0) sotto il plastico virtuale, come quello da stampare
+  // senza plastico stampato: sotto il plastico virtuale solo una base chiara, poco più grande (niente marker)
   tappeto = new T.Group(); tappeto.visible = false;
-  const ox = (841 - S.W) / 2, oy = (1189 - S.H) / 2;
-  const carta = new T.Mesh(new T.PlaneGeometry(841, 1158), new T.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 1 }));
-  carta.rotation.x = -Math.PI / 2; carta.position.set(-ox + 841 / 2, -.4, oy - 1158 / 2); carta.receiveShadow = true; tappeto.add(carta);
-  const tl = new T.TextureLoader();
-  (S.marker || []).forEach(m => { const map = tl.load('marker/marker' + m.n + '.png'); map.colorSpace = T.SRGBColorSpace;
-    const q = new T.Mesh(new T.PlaneGeometry(m.lato, m.lato), new T.MeshStandardMaterial({ map, roughness: 1 }));
-    q.rotation.x = -Math.PI / 2; q.position.set(m.x, -.2, -m.y); q.receiveShadow = true; tappeto.add(q); });
+  const base = new T.Mesh(new T.PlaneGeometry(S.W + 20, S.H + 20), new T.MeshStandardMaterial({ color: 0xeeece8, roughness: 1 }));
+  base.rotation.x = -Math.PI / 2; base.position.set(S.W / 2, -.4, -S.H / 2); base.receiveShadow = true; tappeto.add(base);
   mondo.add(tappeto);
   A.parti.modellazione.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  ['alberi', 'traffico'].forEach(n => mondo.getObjectByName(n)?.traverse(o => { o.castShadow = false; }));
   mondo.traverse(o => { if (o.isMesh && o.parent?.name === 'strade') o.receiveShadow = true; });
   const sole = A.sole;
   sole.castShadow = true; sole.shadow.mapSize.set(2048, 2048); sole.shadow.bias = -.0008; sole.shadow.normalBias = .6;
@@ -114,6 +113,7 @@ function direzioneSole() {
 }
 const THREEclamp = (x, a, b) => Math.min(b, Math.max(a, x));
 function aggiornaSole() {
+  ombraSubito = true;
   const { sole, S } = A, d = direzioneSole();
   const c = st.modo === 'vera' ? centro1a1() : new T.Vector3(S.W / 2, 0, -S.H / 2);
   sole.target.position.copy(c);
@@ -131,6 +131,7 @@ function aggiornaSole() {
 // marker 2 e tiene fermo il dito un attimo (oppure appoggia la punta del controller e preme il grilletto).
 const al = { punti: [], fermo: 0, ultimo: null, anello: null };
 function iniziaAllineamento() {
+  st.rotP = 0; applicaRotazione();
   st.fase = 'allinea'; al.punti = []; al.fermo = 0; al.ultimo = null; st.senza = false; st.virtuale = false;
   A.mondo.visible = false; ancora.xr = null; scheda.mesh.visible = false;
   mostraGuida('angolo1');
@@ -167,6 +168,7 @@ function vicinoGuida(p) {
 // senza plastico stampato: si tocca il tavolo dove va il centro del plastico (o «Mettilo davanti a me»);
 // il plastico virtuale si gira verso chi guarda, con il lato dei marker 1 e 2 davanti
 function iniziaPosa() {
+  st.rotP = 0; applicaRotazione();
   st.fase = 'posa'; al.punti = []; al.fermo = 0; al.ultimo = null; st.senza = true; st.virtuale = true;
   A.mondo.visible = false; ancora.xr = null; scheda.mesh.visible = false;
   mostraGuida('posa');
@@ -220,7 +222,7 @@ async function creaAncora(frame) {          // ancora del visore nella posa del 
 function conferma() {
   st.fase = 'pronto'; mostraPlasticoVirtuale(st.virtuale); guida.mesh.visible = false;
   A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu();
-  avviso('Gira il palmo sinistro verso di te: si apre il menu');
+  avviso('Il menu è accanto al plastico: indica e pizzica. Trascinalo dalla barra in alto');
 }
 
 // ------------------------------------------------------------------ ingressi: mani e controller
@@ -506,13 +508,15 @@ function disegnaInformatica(P, y) {
   return testoA(P, 'Presenze misurate (Lab 1, ottobre 2026) · colonnine simulate', 30, y + 4, 580, 13, '#7d8995') + 14;
 }
 
-// ------------------------------------------------------------------ menu (sul palmo sinistro o sul controller sinistro)
+// ------------------------------------------------------------------ menu (accanto al plastico)
 const MAT = { geomatica: '#14b8a6', modellazione: '#ec4899', informatica: '#8b5cf6' };
-function creaMenu() { const P = creaPannello(640, 820, .23); P.mesh.visible = false; scene.add(P.mesh); P.vis = 0; P.mesh.geometry.translate(0, -P.h / 2, 0); return P; }
+function creaMenu() { const P = creaPannello(640, 820, .30); P.mesh.visible = false; scene.add(P.mesh); P.vis = 0; P.mesh.geometry.translate(0, -P.h / 2, 0); return P; }
 function disegnaMenu() {
   const P = menu, x = P.ctx; x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, P.pw, P.ph); P.zone = [];
   const m = A.st.materia;
   testo(P, 'COMALA', 28, 34, 22, '#e8edf2', 600);
+  testo(P, st.ridotto ? '▸' : '▾', 112, 35, 18, '#9aa7b4');
+  P.zone.push({ id: 'riduci', a: 10, b: 8, w: 118, h: 54 });
   testo(P, st.modo === 'vera' ? 'facciata area 2 · scala 1:1' : 'plastico 1:1000', 128, 35, 16, '#9aa7b4');
   // il menu si può lasciare fermo nello spazio (spillo) e spostare trascinando questa barra; di nuovo lo spillo lo riporta sulla mano
   icona(P, 'spillo', 540, 35, P.hover === 'fissa' ? 21 : 19, { fondo: st.menuFisso ? '#5ee7ff' : 'rgba(255,255,255,.16)', glifo: st.menuFisso ? '#071016' : '#fff' });
@@ -520,6 +524,7 @@ function disegnaMenu() {
   icona(P, 'regola', 592, 35, P.hover === 'pag-imp' ? 21 : 19, { fondo: st.pagina === 'imp' ? '#5ee7ff' : 'rgba(255,255,255,.16)', glifo: st.pagina === 'imp' ? '#071016' : '#fff' });
   P.zone.push({ id: 'pag-imp', a: 568, b: 11, w: 48, h: 48 });
   { const x = P.ctx; x.fillStyle = 'rgba(255,255,255,.28)'; rett(x, 290, 30, 64, 6, 3); x.fill(); }   // maniglia per trascinare
+  if (st.ridotto) { fondoDietro(P, 70); P.tex.needsUpdate = true; return; }
   if (st.pagina === 'imp') { fondoDietro(P, disegnaOpzioni(P)); P.tex.needsUpdate = true; return; }
   ['geomatica', 'modellazione', 'informatica'].forEach((k, i) => bottone(P, 'mat-' + k, k[0].toUpperCase() + k.slice(1), 24 + i * 200, 72, 188, 50, { on: m === k, colore: MAT[k] }));
   let y = 146;
@@ -554,6 +559,12 @@ function disegnaMenu() {
     y = disegnaInformatica(P, y);
   } else {
     y = testoA(P, 'Informatica: caricamento dei dati…', 28, y + 6, 580, 19) + 18;
+  }
+  if (st.senza && st.modo === 'plastico') {               // senza plastico stampato: si gira il plastico virtuale
+    x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(28, y + 2, 584, 1.5);
+    testo(P, 'Gira il plastico', 28, y + 24, 18, '#9aa7b4'); y += 44;
+    bottone(P, 'rot-s', '⟲  45°', 24, y, 188, 50); bottone(P, 'rot-0', 'Dritto', 226, y, 188, 50, { on: !st.rotP }); bottone(P, 'rot-d', '45°  ⟳', 428, y, 188, 50);
+    y += 66;
   }
   fondoDietro(P, y);
   P.tex.needsUpdate = true;
@@ -603,6 +614,9 @@ function premiPannello(mesh, uv, g, poke = false) {
   else if (id === 'riallinea') { if (st.modo === 'vera') vaiVera(false); st.pagina = 'materia'; scrivi('comala-ancora', ''); st.senza ? iniziaPosa() : iniziaAllineamento(); }
   else if (id === 'esci') { sessione?.end(); }
   else if (id === 'fissa') st.menuFisso = !st.menuFisso;
+  else if (id === 'riduci') st.ridotto = !st.ridotto;
+  else if (id === 'rot-s' || id === 'rot-d') { st.rotP += (id === 'rot-d' ? -1 : 1) * Math.PI / 4; applicaRotazione(); }
+  else if (id === 'rot-0') { st.rotP = 0; applicaRotazione(); }
   else if (id.startsWith('inf-')) {
     const I = A.INF, k = id.slice(4);
     if (k === 'play') I.suona();
@@ -617,30 +631,28 @@ function visibilita(k) {
   if (o) o.visible = A.st[k];
 }
 const altezzaMenu = () => (menu.hUsata || menu.ph) / menu.ph * menu.h;
-// il menu compare quando il palmo sinistro guarda verso di sé (mano) o sopra il controller sinistro
+// il menu sta sempre di lato al plastico, alla destra di chi guarda, e gli gira intorno quando ci cammini attorno;
+// trascinato dalla barra in alto resta dove lo lasci (lo spillo lo rimette accanto al plastico)
 function passoMenu(dt) {
   if (st.fase !== 'pronto') { menu.mesh.visible = false; return; }
+  menu.mesh.visible = true; menu.mesh.material.opacity = 1; menu.mesh.scale.setScalar(1);
+  if (st.menuFisso || ingressi.some(g => g.presa?.tipo === 'sposta')) return;
   const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
-  let pos = null;
-  for (const g of ingressi) {
-    if (g.src?.handedness !== 'left') continue;
-    if (g.src.hand) {
-      const w = g.mano.joints['wrist'], mm = g.mano.joints['middle-finger-metacarpal'];
-      if (!w || !mm) continue;
-      const palmo = new T.Vector3(0, -1, 0).applyQuaternion(w.quaternion);
-      const verso = testa.clone().sub(w.position).normalize();
-      const aperto = palmo.dot(verso);
-      if (aperto > (menu.vis > .5 ? .35 : .55)) pos = mm.position.clone().addScaledVector(palmo, .03).add(new T.Vector3(0, altezzaMenu() + .05, 0));
-    } else {
-      pos = new T.Vector3().setFromMatrixPosition(g.grip.matrixWorld).add(new T.Vector3(0, altezzaMenu() + .08, 0));
-    }
+  if (testa.lengthSq() < 1e-6) return;
+  let voluto;
+  if (st.modo === 'vera') {                         // vista 1:1: in basso a destra, senza coprire la facciata
+    const f = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); f.y = 0; f.normalize();
+    voluto = testa.clone().addScaledVector(f, .55).addScaledVector(new T.Vector3(-f.z, 0, f.x), .32); voluto.y = testa.y - .12;
+  } else {
+    const c = centroPlastico(), u = testa.clone().sub(c); u.y = 0;
+    if (u.lengthSq() < 1e-4) u.set(0, 0, 1); u.normalize();
+    const r = new T.Vector3(u.z, 0, -u.x);           // destra di chi guarda il plastico
+    const R = Math.max(A.S.W, A.S.H) / 2000;
+    voluto = c.clone().addScaledVector(r, R + .18).addScaledVector(u, .1); voluto.y = c.y + .36;
   }
-  if (st.menuFisso) pos = null;
-  menu.vis = THREEclamp(menu.vis + (pos || st.menuFisso ? dt : -dt) * 6, 0, 1);
-  if (pos) { menu.mesh.position.lerp(pos, menu.mesh.visible ? .5 : 1); menu.mesh.lookAt(testa); }
-  menu.mesh.visible = menu.vis > 0;
-  menu.mesh.material.opacity = menu.vis;
-  menu.mesh.scale.setScalar(.85 + .15 * menu.vis);
+  if (!menu.posato || menu.mesh.position.distanceTo(voluto) > 2) { menu.mesh.position.copy(voluto); menu.posato = true; }
+  else menu.mesh.position.lerp(voluto, 1 - Math.exp(-dt * 2.5));
+  menu.mesh.lookAt(testa);
 }
 
 // ------------------------------------------------------------------ guida (allineamento) e avvisi
@@ -698,8 +710,20 @@ function avviso(t) {
   P.tex.needsUpdate = true; P.mesh.visible = true; tAvviso = 3.2; davanti(P, .7, .28);
 }
 
+// ------------------------------------------------------------------ rotazione del plastico virtuale (attorno al centro)
+let ombraSubito = true, nOmbra = 0;
+function applicaRotazione() {
+  if (st.modo === 'vera') return;
+  const th = st.senza ? st.rotP : 0, c = new T.Vector3(A.S.W / 2000, 0, -A.S.H / 2000);
+  A.mondo.rotation.set(0, th, 0);
+  A.mondo.position.copy(c).sub(c.clone().applyAxisAngle(new T.Vector3(0, 1, 0), th));
+  ombraSubito = true;
+}
+function centroPlastico() { return A.mondo.localToWorld(new T.Vector3(A.S.W / 2, 0, -A.S.H / 2)); }
+
 // ------------------------------------------------------------------ plastico virtuale / maschera
 function mostraPlasticoVirtuale(v) {
+  if (st.modo !== 'vera') { const tr = A.mondo.getObjectByName('traffico'); if (tr) tr.visible = false; }
   A.plasticoVirtuale(v || st.senza || st.modo === 'vera');
   if (tappeto) tappeto.visible = st.senza && st.modo === 'plastico' && A.mondo.visible;
   catcher.visible = st.ombre && !v && !st.senza && st.modo === 'plastico';
@@ -778,16 +802,17 @@ async function vaiVera(on, punto = null) {
       const verso = punto ? new T.Vector3(punto.dx, 0, -punto.dy) : new T.Vector3(-f.n[0], 0, f.n[1]);   // verso dove si guarda (three)
       const th = Math.atan2(-fw.z, fw.x) - Math.atan2(-verso.z, verso.x);
       vera.position.set(testa.x, 0, testa.z); vera.rotation.set(0, th, 0);
-      vera.add(mondo); mondo.scale.setScalar(1); mondo.position.set(-sx, -(punto ? punto.z0 : S.base), sy);
+      vera.add(mondo); mondo.scale.setScalar(1); mondo.rotation.set(0, 0, 0); mondo.position.set(-sx, -(punto ? punto.z0 : S.base), sy);
       cielo.visible = true; scene.fog = new T.Fog(0xdde3e8, 120, 900);
     } else {
       st.modo = 'plastico'; st.punto = null;
       if (A.INF) { A.INF.stato.fuoco = null; A.INF.stato.vicino = false; A.INF.aggiorna(0, true); }
-      ancora.g.add(mondo); mondo.scale.setScalar(.001); mondo.position.set(0, 0, 0);
+      ancora.g.add(mondo); mondo.scale.setScalar(.001); applicaRotazione();
       cielo.visible = false; scene.fog = null;
     }
     if (kpiMesh) kpiMesh.visible = !on && !!st.kpi;
     A.scalaReale(on);
+    const tr = A.mondo.getObjectByName('traffico'); if (tr) tr.visible = on;
     mostraPlasticoVirtuale(st.virtuale); aggiornaSole(); A.dimPunti();
   });
   disegnaMenu();
@@ -836,6 +861,7 @@ function fotogramma(t, frame) {
   } catch (e) {
     if (!fotogramma.errore) { fotogramma.errore = true; avviso('Errore: ' + e.message); console.error(e); }
   }
+  if (ombraSubito || ++nOmbra % 6 === 0 || A.sollevabili.some(o => o.k > 0 && o.k < 1)) { renderer.shadowMap.needsUpdate = true; ombraSubito = false; }
   renderer.render(scene, camera);
 }
 
