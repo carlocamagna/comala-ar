@@ -1663,7 +1663,7 @@ async function preparaVisore() {
       solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale, caricaInformatica, get INF() { return INF; }, transizione,
       imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
     });
-    msg.textContent = 'Pronto. Mettiti davanti al plastico, dal lato dei marker 1 e 2.';
+    msg.textContent = 'Pronto. Mettiti davanti al plastico, dal lato dei marker 1 e 2. Se non hai il plastico stampato, dentro potrai usare quello virtuale.';
     window.__visore = modVisore;
     bt.disabled = false;
   } catch (e) { msg.textContent = 'Errore: ' + e.message; throw e; }

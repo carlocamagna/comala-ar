@@ -6,9 +6,9 @@
 //  · KPI sulle masse (Modellazione), ombre con il sole vero di Torino, vista 1:1 davanti alla facciata dell'area 2.
 // Unità: nel mondo XR metri; il modello (mondo) resta in mm del plastico (1 m reale = 1 mm), scalato di 0,001.
 let T, A, renderer, scene, camera, sessione, rif;
-const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true };
+const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true, senza: false };
 const ancora = { g: null, xr: null, chiesta: null, mat: null };
-let vera, cielo, buio, catcher, kpiMesh, kpiDati, scheda, menu, avvisoP, guida;
+let vera, cielo, buio, catcher, tappeto, kpiMesh, kpiDati, scheda, menu, avvisoP, guida;
 const ingressi = [];                         // { i, src, ctrl, grip, mano, raggio, punto, hover, premuto, presa }
 const _v = new Array(8).fill(0).map(() => null);
 
@@ -54,6 +54,7 @@ export async function entra() {
   if (h && sessione.restorePersistentAnchor) {
     try {
       ancora.xr = await sessione.restorePersistentAnchor(h);
+      st.senza = leggi('comala-senza') === '1'; st.virtuale = st.senza;
       st.fase = 'ripresa'; mostraGuida('ripresa'); return;
     } catch (e) { scrivi('comala-ancora', ''); }
   }
@@ -66,8 +67,18 @@ function preparaScena() {
   // il plastico vero è una maschera invisibile (come sul telefono); sopra, un «ricevitore» che mostra solo le ombre
   catcher = new T.Group();
   const matOmbra = new T.ShadowMaterial({ opacity: .32, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  plastico.traverse(o => { if (o.isMesh) { o.castShadow = true; const m = new T.Mesh(o.geometry, matOmbra); m.applyMatrix4(o.matrix); m.receiveShadow = true; m.renderOrder = 1; catcher.add(m); } });
+  plastico.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; const m = new T.Mesh(o.geometry, matOmbra); m.applyMatrix4(o.matrix); m.receiveShadow = true; m.renderOrder = 1; catcher.add(m); } });
   mondo.add(catcher);
+  // senza plastico stampato: tappetino dei marker (A0) sotto il plastico virtuale, come quello da stampare
+  tappeto = new T.Group(); tappeto.visible = false;
+  const ox = (841 - S.W) / 2, oy = (1189 - S.H) / 2;
+  const carta = new T.Mesh(new T.PlaneGeometry(841, 1158), new T.MeshStandardMaterial({ color: 0xfbfaf7, roughness: 1 }));
+  carta.rotation.x = -Math.PI / 2; carta.position.set(-ox + 841 / 2, -.4, oy - 1158 / 2); carta.receiveShadow = true; tappeto.add(carta);
+  const tl = new T.TextureLoader();
+  (S.marker || []).forEach(m => { const map = tl.load('marker/marker' + m.n + '.png'); map.colorSpace = T.SRGBColorSpace;
+    const q = new T.Mesh(new T.PlaneGeometry(m.lato, m.lato), new T.MeshStandardMaterial({ map, roughness: 1 }));
+    q.rotation.x = -Math.PI / 2; q.position.set(m.x, -.2, -m.y); q.receiveShadow = true; tappeto.add(q); });
+  mondo.add(tappeto);
   A.parti.modellazione.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
   mondo.traverse(o => { if (o.isMesh && o.parent?.name === 'strade') o.receiveShadow = true; });
   const sole = A.sole;
@@ -120,7 +131,7 @@ function aggiornaSole() {
 // marker 2 e tiene fermo il dito un attimo (oppure appoggia la punta del controller e preme il grilletto).
 const al = { punti: [], fermo: 0, ultimo: null, anello: null };
 function iniziaAllineamento() {
-  st.fase = 'allinea'; al.punti = []; al.fermo = 0; al.ultimo = null;
+  st.fase = 'allinea'; al.punti = []; al.fermo = 0; al.ultimo = null; st.senza = false; st.virtuale = false;
   A.mondo.visible = false; ancora.xr = null; scheda.mesh.visible = false;
   mostraGuida('angolo1');
   if (!al.anello) {
@@ -141,11 +152,44 @@ function passoAllineamento(dt) {
   if (!t) return;
   al.anello.position.copy(t.p); al.anello.quaternion.copy(renderer.xr.getCamera().quaternion);
   if (!t.mano) return;                        // controller: si conferma col grilletto (vedi seleziona)
+  if (vicinoGuida(t.p)) { al.fermo = 0; al.ultimo = null; return; }   // il dito sta premendo i pulsanti della guida
   const v = al.ultimo ? t.p.distanceTo(al.ultimo) / Math.max(dt, 1e-3) : 1; al.ultimo = t.p.clone();
   al.fermo = v < .02 ? al.fermo + dt : 0;
   const k = Math.min(1, al.fermo / 1.1);
   al.anello.geometry.dispose(); al.anello.geometry = new T.RingGeometry(.009, .0125, 40, 1, 0, Math.PI * 2 * Math.max(.02, k));
-  if (k >= 1) { registraAngolo(t.p); al.fermo = -0.8; }
+  if (k >= 1) { (st.fase === 'posa' ? posaVirtuale : registraAngolo)(t.p); al.fermo = -0.8; }
+}
+function vicinoGuida(p) {
+  if (!guida.mesh.visible) return false;
+  const l = guida.mesh.worldToLocal(p.clone()), w = guida.mesh.geometry.parameters;
+  return Math.abs(l.z) < .08 && Math.abs(l.x) < w.width / 2 + .06 && Math.abs(l.y) < w.height / 2 + .06;
+}
+// senza plastico stampato: si tocca il tavolo dove va il centro del plastico (o «Mettilo davanti a me»);
+// il plastico virtuale si gira verso chi guarda, con il lato dei marker 1 e 2 davanti
+function iniziaPosa() {
+  st.fase = 'posa'; al.punti = []; al.fermo = 0; al.ultimo = null; st.senza = true; st.virtuale = true;
+  A.mondo.visible = false; ancora.xr = null; scheda.mesh.visible = false;
+  mostraGuida('posa');
+}
+function posaVirtuale(p, inAria = false) {
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  const f = p.clone().sub(testa); f.y = 0;
+  if (f.lengthSq() < 1e-4) f.set(0, 0, -1).applyQuaternion(cam.quaternion).setY(0);
+  f.normalize();
+  const d = new T.Vector3(-f.z, 0, f.x);                       // asse x del plastico: verso destra di chi guarda
+  const y = inAria ? p.y : p.y - .009;                         // la punta del dito sta circa 9 mm sopra il tavolo
+  const o = p.clone().addScaledVector(d, -A.S.W / 2000).addScaledVector(f, -A.S.H / 2000); o.y = y;
+  const m = new T.Matrix4().compose(o, new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.atan2(-d.z, d.x)), new T.Vector3(1, 1, 1));
+  ancora.mat = m; ancora.g.matrix.copy(m); ancora.chiesta = m.clone();
+  al.anello.visible = false; vibra();
+  st.fase = 'controllo'; A.mondo.visible = true; mostraPlasticoVirtuale(true);
+  mostraGuida('controlloV');
+}
+function davantiAMe() {
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  const f = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); f.y = 0; f.normalize();
+  const p = testa.clone().addScaledVector(f, .45 + A.S.H / 2000); p.y = Math.max(.6, testa.y - .55);
+  posaVirtuale(p, true);
 }
 function registraAngolo(p) {
   if (al.punti.length && p.distanceTo(al.punti[0]) < .1) { avviso('Troppo vicino al primo angolo'); return; }
@@ -170,7 +214,7 @@ async function creaAncora(frame) {          // ancora del visore nella posa del 
     const p = new T.Vector3(), q = new T.Quaternion(); m.decompose(p, q, new T.Vector3());
     const a = await frame.createAnchor(new XRRigidTransform(p, q), rif);
     ancora.xr = a;
-    if (a.requestPersistentHandle) { const h = await a.requestPersistentHandle(); scrivi('comala-ancora', h); }
+    if (a.requestPersistentHandle) { const h = await a.requestPersistentHandle(); scrivi('comala-ancora', h); scrivi('comala-senza', st.senza ? '1' : ''); }
   } catch (e) { /* senza ancore resta la posa calcolata */ }
 }
 function conferma() {
@@ -233,7 +277,8 @@ function visibileRisalendo(o) { for (let x = o; x; x = x.parent) if (!x.visible)
 function seleziona(g, giu) {
   g.premuto = giu;
   if (!giu) { if (g.presa?.tipo === 'cursore') disegnaMenu(); g.presa = null; return; }
-  if (st.fase === 'allinea' && g.src && !g.src.hand && g.src.handedness === 'right') { registraAngolo(new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld)); return; }
+  if ((st.fase === 'allinea' || st.fase === 'posa') && g.src && !g.src.hand && g.src.handedness === 'right' && !puntaRaggio(g).h) {
+    const p = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld); (st.fase === 'posa' ? posaVirtuale : registraAngolo)(p); return; }
   const { h } = puntaRaggio(g); if (!h) return;
   const ob = h.object;
   if (ob === menu.mesh && (1 - h.uv.y) * menu.ph < 58 && !pulsanteA(menu, h.uv)) {   // barra in alto: si trascina il menu
@@ -521,12 +566,12 @@ function disegnaOpzioni(P) {
   cursore(P, 'ora', `Ora solare  ${Math.floor(st.ora)}:${String(Math.round((st.ora % 1) * 60)).padStart(2, '0')}`, (st.ora - 7) / 12, 40, y, 560);
   y += 80;
   bottone(P, 'ombre', st.ombre ? 'Ombre accese' : 'Ombre spente', 24, y, 288, 46, { on: st.ombre, piccolo: true });
-  bottone(P, 'virtuale', 'Plastico virtuale', 328, y, 288, 46, { on: st.virtuale, piccolo: true });
+  if (!st.senza) bottone(P, 'virtuale', 'Plastico virtuale', 328, y, 288, 46, { on: st.virtuale, piccolo: true });
   y += 62;
-  bottone(P, 'riallinea', 'Allinea di nuovo al plastico', 24, y, 400, 46, { piccolo: true });
+  bottone(P, 'riallinea', st.senza ? 'Sposta il plastico virtuale' : 'Allinea di nuovo al plastico', 24, y, 400, 46, { piccolo: true });
   bottone(P, 'esci', 'Esci', 440, y, 176, 46, { piccolo: true });
   y += 62;
-  return testoA(P, 'Il modello resta agganciato al plastico anche alle prossime aperture: «Allinea di nuovo» solo se il plastico è stato spostato.', 28, y, 580, 15, '#8593a0') + 16;
+  return testoA(P, st.senza ? 'Senza plastico stampato: «Sposta» per rimetterlo in un altro punto, oppure per tornare al plastico vero.' : 'Il modello resta agganciato al plastico anche alle prossime aperture: «Allinea di nuovo» solo se il plastico è stato spostato.', 28, y, 580, 15, '#8593a0') + 16;
 }
 function trascinaCursore(presa, uv) {
   const z = presa.zona, px = uv.x * menu.pw, v = THREEclamp((px - z.a) / z.w, 0, 1);
@@ -555,7 +600,7 @@ function premiPannello(mesh, uv, g, poke = false) {
   else if (id.startsWith('sta-')) { st.stagione = +id.slice(4); aggiornaSole(); }
   else if (id === 'ombre') { st.ombre = !st.ombre; aggiornaSole(); catcher.visible = st.ombre && st.modo === 'plastico' && !st.virtuale; }
   else if (id === 'virtuale') { st.virtuale = !st.virtuale; mostraPlasticoVirtuale(st.virtuale); }
-  else if (id === 'riallinea') { if (st.modo === 'vera') vaiVera(false); st.pagina = 'materia'; scrivi('comala-ancora', ''); iniziaAllineamento(); }
+  else if (id === 'riallinea') { if (st.modo === 'vera') vaiVera(false); st.pagina = 'materia'; scrivi('comala-ancora', ''); st.senza ? iniziaPosa() : iniziaAllineamento(); }
   else if (id === 'esci') { sessione?.end(); }
   else if (id === 'fissa') st.menuFisso = !st.menuFisso;
   else if (id.startsWith('inf-')) {
@@ -621,23 +666,31 @@ function segui(P, dist, giu, dt) {
 }
 function mostraGuida(tipo, nota = '') {
   const P = guida; fondo(P, 34); guida.tipo = tipo;
-  const titolo = { angolo1: 'Aggancia il modello al plastico · 1 di 2', angolo2: 'Aggancia il modello al plastico · 2 di 2', controllo: 'Il modello coincide con il plastico?', ripresa: 'Modello già agganciato' }[tipo];
+  const titolo = { angolo1: 'Aggancia il modello al plastico · 1 di 2', angolo2: 'Aggancia il modello al plastico · 2 di 2', controllo: 'Il modello coincide con il plastico?',
+    ripresa: st.senza ? 'Plastico virtuale già posato' : 'Modello già agganciato', posa: 'Plastico virtuale', controlloV: 'Il plastico virtuale va bene qui?' }[tipo];
   testo(P, titolo, 36, 48, 30, '#e8edf2', 600);
   const corpo = {
     angolo1: 'Con la punta dell’indice destro tocca l’angolo del plastico vicino al marker 1 (in basso a sinistra, pezzo A1) e tieni fermo il dito finché il cerchio si chiude. Con il controller: appoggia la punta sull’angolo e premi il grilletto.',
     angolo2: 'Ora tocca allo stesso modo l’angolo vicino al marker 2 (in basso a destra, pezzo B1).',
     controllo: 'Il plastico virtuale bianco deve coprire quello stampato. Se è spostato, rifai l’aggancio toccando gli angoli con più precisione.',
-    ripresa: 'Ho ritrovato la posizione salvata nel visore. Se il plastico non è stato spostato, puoi iniziare.' }[tipo];
+    ripresa: st.senza ? 'Ho ritrovato il punto in cui avevi messo il plastico virtuale.' : 'Ho ritrovato la posizione salvata nel visore. Se il plastico non è stato spostato, puoi iniziare.',
+    posa: 'Tocca con la punta dell’indice destro il tavolo, nel punto dove vuoi il centro del plastico, e tieni fermo il dito finché il cerchio si chiude (con il controller: appoggia la punta e premi il grilletto). Il plastico si gira verso di te. Senza tavolo: «Mettilo davanti a me».',
+    controlloV: 'Il plastico virtuale (54,5 × 66,2 cm) è appoggiato sul tavolo, con il tappetino dei marker. Se non ti piace la posizione, rimettilo.' }[tipo];
   let y = testoA(P, corpo, 36, 92, 828, 24);
   if (nota) y = testoA(P, nota, 36, y + 6, 828, 22, '#fbbf24');
-  if (tipo === 'controllo' || tipo === 'ripresa') { bottone(P, 'ok', 'Va bene, inizia', 36, 300, 400, 58, { on: true }); bottone(P, 'rifai', 'Rifai l’aggancio', 456, 300, 400, 58); }
-  else bottone(P, 'rifai', 'Ricomincia', 656, 300, 200, 54, { piccolo: true });
+  if (tipo === 'controllo' || tipo === 'ripresa' || tipo === 'controlloV') { bottone(P, 'ok', 'Va bene, inizia', 36, 300, 400, 58, { on: true }); bottone(P, 'rifai', st.senza ? 'Rimettilo' : 'Rifai l’aggancio', 456, 300, 400, 58); }
+  else if (tipo === 'posa') { bottone(P, 'davanti', 'Mettilo davanti a me', 36, 300, 400, 58, { on: true }); bottone(P, 'stampato', 'Ho il plastico stampato', 456, 300, 400, 58); }
+  else { if (tipo === 'angolo1') bottone(P, 'senza', 'Non ho il plastico: usa quello virtuale', 36, 300, 520, 54, { piccolo: true });
+    bottone(P, 'rifai', 'Ricomincia', 656, 300, 200, 54, { piccolo: true }); }
   P.tex.needsUpdate = true; P.mesh.visible = true; guida.posata = false;
 }
 function azioneGuida(id) {
   vibra();
   if (id === 'ok') { if (guida.tipo === 'ripresa') { A.mondo.visible = true; } conferma(); }
-  if (id === 'rifai') { scrivi('comala-ancora', ''); iniziaAllineamento(); }
+  if (id === 'rifai') { scrivi('comala-ancora', ''); st.senza ? iniziaPosa() : iniziaAllineamento(); }
+  if (id === 'senza') iniziaPosa();
+  if (id === 'stampato') iniziaAllineamento();
+  if (id === 'davanti') davantiAMe();
 }
 let tAvviso = 0;
 function avviso(t) {
@@ -647,8 +700,9 @@ function avviso(t) {
 
 // ------------------------------------------------------------------ plastico virtuale / maschera
 function mostraPlasticoVirtuale(v) {
-  A.plasticoVirtuale(v || st.modo === 'vera');
-  catcher.visible = st.ombre && !v && st.modo === 'plastico';
+  A.plasticoVirtuale(v || st.senza || st.modo === 'vera');
+  if (tappeto) tappeto.visible = st.senza && st.modo === 'plastico' && A.mondo.visible;
+  catcher.visible = st.ombre && !v && !st.senza && st.modo === 'plastico';
 }
 
 // ------------------------------------------------------------------ KPI sulle masse
@@ -768,7 +822,7 @@ function fotogramma(t, frame) {
         if (p) { ancora.g.matrix.fromArray(p.transform.matrix); ancora.g.matrixWorldNeedsUpdate = true;
           if (st.fase === 'ripresa' && !A.mondo.visible) { A.mondo.visible = true; mostraPlasticoVirtuale(true); } }
       }
-      if (st.fase === 'allinea') passoAllineamento(dt);
+      if (st.fase === 'allinea' || st.fase === 'posa') passoAllineamento(dt);
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
       passoIngressi(); passoMenu(dt); passoDissolvenza(dt);
@@ -790,5 +844,5 @@ function leggi(k) { try { return localStorage.getItem(k) || ''; } catch (e) { re
 function scrivi(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
 
 // per le prove con l'emulatore (nessun effetto sul visore)
-export const prova = { st, ancora, ingressi, al, registraAngolo, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
+export const prova = { st, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
   get menu() { return menu; }, get guida() { return guida; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };
