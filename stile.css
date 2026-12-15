@@ -506,3 +506,15 @@ html[data-orient=verticale] #tempo .sel { padding: 0 12px 0 36px; font-size: 13p
 #tempo .scelta button small { font-size: 11.5px; color: var(--c-t, #c9d3dc); }
 #tempo .scelta i, #tempo .scelta i.co { background: radial-gradient(circle at 50% 25%, rgba(255, 255, 255, .7), var(--c) 65%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 2px 8px color-mix(in srgb, var(--c) 55%, transparent); width: 30px; height: 30px; }
+
+/* KPI sulle masse (Modellazione, telefono e iPad, 15/12): pulsante K01→K04 e legenda delle classi in alto */
+#opzioni [data-k=kpi] { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='12' width='4' height='8' rx='1'/%3E%3Crect x='10' y='7' width='4' height='13' rx='1'/%3E%3Crect x='16' y='3' width='4' height='17' rx='1'/%3E%3C/svg%3E"); }
+#kpi-legenda {
+  position: absolute; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 58px);
+  width: min(calc(100% - 24px), 520px); padding: 8px 10px 10px; border-radius: 16px; background: var(--vetro2, rgba(14, 18, 24, .7));
+  border: 1px solid var(--bordo); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); font-size: 12.5px; text-align: center;
+}
+#kpi-legenda b { display: block; font-weight: 600; margin-bottom: 6px; }
+#kpi-legenda div { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+#kpi-legenda span { background: var(--c); color: #14181d; border-radius: 8px; padding: 4px 2px; font-weight: 600; font-size: 11.5px; }
+@media (min-width: 700px) { #kpi-legenda { font-size: 14px; top: calc(env(safe-area-inset-top, 0px) + 70px); } #kpi-legenda span { font-size: 13px; padding: 6px 2px; } }

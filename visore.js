@@ -258,6 +258,7 @@ async function creaAncora(frame) {          // ancora del visore nella posa del 
 }
 function conferma() {
   st.fase = 'pronto'; mostraPlasticoVirtuale(st.virtuale); guida.mesh.visible = false;
+  A.KPI.cambio = k => { if (st.kpi !== k) { st.kpi = k; if (!k) scheda.mesh.visible = false; disegnaMenu(); } };   // es. «Solleva la caserma» spegne i KPI
   A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu(); mostraMateria(A.st.materia);
   avviso('Il menu è accanto al plastico: indica e pizzica. Trascinalo dalla barra in alto');
 }
@@ -290,7 +291,7 @@ function bersagli() {
   if (scheda.mesh.visible) b.push(scheda.mesh);
   if (st.fase !== 'pronto') return b;
   const cas = A.cas, nuv = A.nuvF;
-  if (st.modo === 'plastico' && A.st.materia === 'modellazione' && cas) b.push(cas.pivot);
+  if (st.modo === 'plastico' && A.st.materia === 'modellazione' && cas && cas.radice.visible) b.push(cas.pivot);
   if (st.modo === 'plastico' && A.st.materia === 'geomatica' && nuv) A.parti.geomatica.children.forEach(o => o.userData.tocca && b.push(o));
   if (st.modo === 'plastico' && A.st.materia === 'informatica' && A.INF) A.INF.visibili().forEach(o => b.push(o.pivot));
   if (st.kpi && kpiMesh?.visible && !cas?.su) b.push(kpiMesh);
@@ -301,7 +302,7 @@ function bersagli() {
 function toccabiliAttivi() {
   if (st.fase !== 'pronto' || st.modo !== 'plastico') return [];
   const m = A.st.materia;
-  if (m === 'modellazione' && A.cas) return [A.cas];
+  if (m === 'modellazione' && A.cas) return A.cas.radice.visible ? [A.cas] : [];
   if (m === 'geomatica' && A.nuvF) return [A.nuvF];
   if (m === 'informatica' && A.INF) return A.INF.visibili();
   return [];
@@ -918,8 +919,10 @@ function alleggerisciNuvole() {
     if (!o.isPoints || o.userData.leggera) return;
     const n = o.geometry.attributes.position.count, k = n > 800000 ? 3 : 2, idx = new Uint32Array(Math.ceil(n / k));
     for (let i = 0, j = 0; i < n; i += k) idx[j++] = i;
-    o.geometry.setIndex(new T.BufferAttribute(idx, 1)); o.material.size *= 1.4; o.userData.leggera = true;
+    // meno punti ma più grandi (dim è letto da dimPunti): senza compensare la nuvola rada nel plastico virtuale spariva
+    o.geometry.setIndex(new T.BufferAttribute(idx, 1)); o.userData.dim *= k === 3 ? 2.4 : 1.9; o.userData.leggera = true;
   });
+  A.dimPunti();
 }
 
 // ------------------------------------------------------------------ rotazione del plastico virtuale (attorno al centro)
@@ -942,44 +945,19 @@ function mostraPlasticoVirtuale(v) {
 }
 
 // ------------------------------------------------------------------ KPI sulle masse
-async function caricaKpi() {
-  if (kpiDati) return;
-  kpiDati = await (await fetch(A.dato('kpi.json'))).json();
-  const geos = [];
-  kpiDati.masse.forEach((m, i) => {
-    for (const r of m.anelli) {
-      const sh = new T.Shape(r.map(([x, y]) => new T.Vector2(x, y)));
-      const g = new T.ExtrudeGeometry(sh, { depth: m.h - A.S.base + .1, bevelEnabled: false });
-      g.rotateX(-Math.PI / 2); g.translate(0, A.S.base, 0);
-      const gi = g.index ? g.toNonIndexed() : g; gi.deleteAttribute('uv');
-      gi.setAttribute('massa', new T.Float32BufferAttribute(new Array(gi.attributes.position.count).fill(i), 1));
-      geos.push(gi);
-    }
-  });
-  const g = A.unisci(geos); g.setAttribute('color', new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
-  kpiMesh = new T.Mesh(g, new T.MeshStandardMaterial({ vertexColors: true, roughness: .75, transparent: true, opacity: .92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
-  kpiMesh.name = 'kpi'; kpiMesh.castShadow = true; kpiMesh.visible = false;
-  A.parti.modellazione.add(kpiMesh);
-}
+// stessi dati e stessa mesh del telefono (app.js: A.KPI); con un KPI acceso la caserma è una massa colorata come le altre
+async function caricaKpi() { await A.caricaKpi(); kpiDati = A.KPI.dati; kpiMesh = A.KPI.mesh; }
 async function mostraKpi() {
-  if (!st.kpi) { if (kpiMesh) kpiMesh.visible = false; scheda.mesh.visible = false; return; }
-  await caricaKpi(); colora(); kpiMesh.visible = true;
+  if (st.kpi) await caricaKpi();
+  await A.mostraKpi(st.kpi);
+  if (!st.kpi) scheda.mesh.visible = false;
+  disegnaMenu();
 }
-function classeDi(v) { let c = kpiDati.classi[0]; for (const k of kpiDati.classi) if (v >= k.da) c = k; return c; }
-function colora() {
-  if (!kpiMesh || !st.kpi) return;
-  const ms = kpiMesh.geometry.attributes.massa.array, col = kpiMesh.geometry.attributes.color, c = new T.Color();
-  for (let i = 0; i < ms.length; i++) {
-    const m = kpiDati.masse[ms[i]], v = m.kpi[st.kpi];
-    if (v) c.set('#' + classeDi(v[0]).rgb).convertSRGBToLinear(); else c.setRGB(.6, .6, .6);
-    col.setXYZ(i, c.r, c.g, c.b);
-  }
-  col.needsUpdate = true;
-}
+function classeDi(v) { return A.classeKpi(v); }
+function colora() { if (st.kpi && A.KPI.mesh) A.mostraKpi(st.kpi); }
 function mostraScheda(h) {
-  const i = kpiMesh.geometry.attributes.massa.array[h.face.a], m = kpiDati.masse[i];
+  const { nome, m } = A.kpiDiMassa(kpiMesh.geometry.attributes.massa.array[h.face.a]);
   const P = scheda; fondo(P, 28);
-  const nome = /^\d+$/.test(m.n) ? 'Edificio ' + m.n : m.n;
   testo(P, nome, 30, 40, 26, '#e8edf2', 600);
   let y = 86;
   for (const k of ['K01', 'K02', 'K03', 'K04']) {
@@ -1023,6 +1001,7 @@ async function vaiVera(on, punto = null) {
       cielo.visible = false; scene.fog = null;
     }
     if (kpiMesh) kpiMesh.visible = !on && !!st.kpi;
+    if (A.cas) A.cas.radice.visible = on || !st.kpi;      // nella vista 1:1 la caserma torna LOD 3
     A.scalaReale(on);
     const tr = A.mondo.getObjectByName('traffico'); if (tr) tr.visible = on;
     mostraPlasticoVirtuale(st.virtuale); aggiornaSole(); A.dimPunti();
@@ -1060,6 +1039,7 @@ function regolaFoveazione(dt) {
 }
 function fotogramma(t, frame) {
   const dt = Math.min(.1, tPrec ? (t - tPrec) / 1000 : .016); tPrec = t;
+  let passato = false;
   try {
     if (frame && st.fase !== 'carico' && st.fase !== 'fuori') {
       if (ancora.chiesta) creaAncora(frame);
@@ -1078,9 +1058,11 @@ function fotogramma(t, frame) {
       if (A.INF && !infVisore) { infVisore = true;
         A.INF.toccabili().forEach(o => { if (o.nome.startsWith('inf-')) { o.alza = 80; o.scala = 1.8; } else { o.alza = 60; o.scala = 8; } });
         A.INF.quando(() => { if (st.fase === 'pronto') { aggiornaSole(); disegnaMenu(); } }); aggiornaSole(); disegnaMenu(); }
-      A.passo(dt);
+      passato = true; A.passo(dt);
     }
   } catch (e) {
+    // l'animazione (scansione della nuvola, entrata delle materie) non deve fermarsi per un errore altrove
+    if (!passato && st.fase !== 'carico' && st.fase !== 'fuori') try { A.passo(dt); } catch (_) { }
     if (!fotogramma.errore) { fotogramma.errore = true; avviso('Errore: ' + e.message); console.error(e); }
   }
   if (ombraSubito || ++nOmbra % 6 === 0 || A.sollevabili.some(o => o.k > 0 && o.k < 1)) { renderer.shadowMap.needsUpdate = true; ombraSubito = false; }

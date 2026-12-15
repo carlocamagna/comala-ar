@@ -696,7 +696,7 @@ function impostaMateria(m) {
     b.onclick = () => { st[k] = !st[k]; b.classList.toggle('on', st[k]); fn(st[k]); }; op.append(b); };
   if (m === 'modellazione') {
     // strade, alberi e traffico sempre accesi: menu essenziale (scelta dell'utente, 14/12)
-    chipAzione();
+    chipAzione(); chipKpi();
   }
   if (m === 'informatica') {
     caricaInformatica().then(I => { if (st.materia !== 'informatica') return;
@@ -707,7 +707,7 @@ function impostaMateria(m) {
     caricaNuvole().then(() => { if (st.materia !== 'geomatica') return; chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v); chipAzione(); });
   }
   if (st.modo === 'ar') chipPlastico();
-  suggerisci();
+  suggerisci(); legendaKpi();
 }
 // ------------------------------------------------------------------ Informatica: barra del tempo e sollevamento
 // barra in basso: ▶/❚❚, giorno e ora, cursore su tutto ottobre (con l'andamento delle presenze dei tre edifici
@@ -826,6 +826,77 @@ function transizione(m) {                    // solo quando l'utente cambia mate
 function plasticoVirtuale(v) {
   plastico.traverse(o => { if (o.isMesh) { o.material = v ? matBianco : occlusore; o.renderOrder = v ? 0 : -1; } });
 }
+
+// ------------------------------------------------------------------ KPI sulle masse (Modellazione: telefono, iPad e visore)
+// dati/kpi.json (kpi_ar.py): ogni massa del modello urbano con K01–K04. Dal 15/12 ci sono anche le tre masse della
+// caserma (edifici 138, 147, 151, segnate «cas»): con un KPI acceso il modello LOD 3 si nasconde e la caserma è
+// colorata come gli altri edifici.
+const KPI = { dati: null, mesh: null, k: null, prom: null, cambio: null };
+function caricaKpi() {
+  return KPI.prom ??= (async () => {
+    KPI.dati = await (await fetch(dato('kpi.json'))).json();
+    const geos = [];
+    KPI.dati.masse.forEach((m, i) => {
+      for (const r of m.anelli) {
+        const g = new THREE.ExtrudeGeometry(new THREE.Shape(r.map(([x, y]) => new THREE.Vector2(x, y))), { depth: m.h - S.base + .1, bevelEnabled: false });
+        g.rotateX(-Math.PI / 2); g.translate(0, S.base, 0);
+        const gi = g.index ? g.toNonIndexed() : g;
+        gi.setAttribute('massa', new THREE.Float32BufferAttribute(new Array(gi.attributes.position.count).fill(i), 1));
+        geos.push(gi);
+      }
+    });
+    const g = unisci(geos); g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
+    KPI.mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .75, transparent: true, opacity: .92,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    KPI.mesh.name = 'kpi'; KPI.mesh.castShadow = true; KPI.mesh.visible = false;
+    parti.modellazione.add(KPI.mesh);
+    return KPI;
+  })();
+}
+function classeKpi(v) { let c = KPI.dati.classi[0]; for (const k of KPI.dati.classi) if (v >= k.da) c = k; return c; }
+function coloraKpi() {
+  if (!KPI.mesh || !KPI.k) return;
+  const ms = KPI.mesh.geometry.attributes.massa.array, col = KPI.mesh.geometry.attributes.color, c = new THREE.Color();
+  for (let i = 0; i < ms.length; i++) {
+    const v = KPI.dati.masse[ms[i]].kpi[KPI.k];
+    if (v) c.set('#' + classeKpi(v[0]).rgb).convertSRGBToLinear(); else c.setRGB(.6, .6, .6);
+    col.setXYZ(i, c.r, c.g, c.b);
+  }
+  col.needsUpdate = true;
+}
+async function mostraKpi(k) {
+  KPI.k = k || null;
+  if (KPI.k) { await caricaKpi(); if (KPI.k !== (k || null)) return; coloraKpi(); }
+  if (KPI.mesh) KPI.mesh.visible = !!KPI.k;
+  if (cas) { if (KPI.k && cas.su) abbassa(cas); cas.radice.visible = !KPI.k; }
+  legendaKpi();
+  if (KPI.cambio) KPI.cambio(KPI.k);
+}
+// nome e valori della massa toccata (per la scheda del visore e la riga di stato del telefono)
+function kpiDiMassa(i) {
+  const m = KPI.dati.masse[i];
+  const nome = m.cas ? 'Caserma COMALA · edificio ' + m.n : /^\d+$/.test(m.n) ? 'Edificio ' + m.n : m.n;
+  return { nome, m };
+}
+const NOMI_KPI_BREVI = { K01: 'Caldo estivo', K02: 'Mobilità elettrica', K03: 'Vulnerabilità sociale', K04: 'Accessibilità' };
+// telefono e iPad: un pulsante che passa K01 → K02 → K03 → K04 → spento, legenda delle classi in basso
+function chipKpi() {
+  const op = $('#opzioni'); if (op.querySelector('[data-k=kpi]')) return;
+  const b = document.createElement('button'); b.dataset.k = 'kpi';
+  b.onclick = () => { const l = ['K01', 'K02', 'K03', 'K04', null]; mostraKpi(l[(l.indexOf(KPI.k) + 1) % l.length]); };
+  op.append(b); legendaKpi();
+}
+function legendaKpi() {
+  const b = $('#opzioni [data-k=kpi]');
+  if (b) { b.textContent = KPI.k ? KPI.k + ' · ' + NOMI_KPI_BREVI[KPI.k] : 'KPI sulle masse'; b.classList.toggle('on', !!KPI.k); }
+  let l = $('#kpi-legenda');
+  const on = !!KPI.k && st.materia === 'modellazione' && st.modo && st.modo !== 'visore';
+  if (!l && on) { l = document.createElement('div'); l.id = 'kpi-legenda'; ($('#hud') || document.body).append(l); }
+  if (!l) return;
+  l.hidden = !on; if (!on) return;
+  l.innerHTML = `<b>${KPI.k} · ${KPI.dati.nomi[KPI.k]}</b><div>${KPI.dati.classi.map(c => `<span style="--c:#${c.rgb}">${c.nome}</span>`).join('')}</div>`;
+  $('#stato span').textContent = 'Tocca un edificio per leggere il suo valore';
+}
 function chipPlastico() {
   const op = $('#opzioni'); if (op.querySelector('[data-k=virtuale]')) return;
   const b = document.createElement('button'); b.textContent = 'Plastico virtuale'; b.dataset.k = 'virtuale';
@@ -844,7 +915,8 @@ function suggerisci() {
 }
 
 // ------------------------------------------------------------------ sollevamento, rotazione, esploso
-function solleva(o) { sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.ricompatta = null; o.fascio.visible = true;
+function solleva(o) { if (o === cas && KPI.k) mostraKpi(null);   // con i KPI la caserma è una massa: per sollevarla si spengono
+  sollevabili.forEach(x => x !== o && x.su && abbassa(x)); o.su = true; o.ricompatta = null; o.fascio.visible = true;
   $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0;
   // pannello piccolo in basso a sinistra, solo per l'esploso della caserma (per rimetterla c'è il pulsante a destra)
   if (o === cas) bordiVisibili(true); $('#pannello').hidden = o !== cas; $('#riga-esploso').hidden = o !== cas; aggiornaAzione();
@@ -939,7 +1011,13 @@ const dita = new Map(); let partenza = null;
 function suTocco(x, y) {
   const r = renderer.domElement.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), camera);
-  if (st.materia === 'modellazione' && cas) {
+  if (st.materia === 'modellazione' && KPI.k && KPI.mesh?.visible) {      // KPI accesi: il tocco legge il valore della massa
+    const h = ray.intersectObject(KPI.mesh, false)[0];
+    if (h) { const { nome, m } = kpiDiMassa(KPI.mesh.geometry.attributes.massa.array[h.face.a]), v = m.kpi[KPI.k];
+      $('#stato span').textContent = nome + ' · ' + KPI.k + ' ' + (v ? v[0].toFixed(2).replace('.', ',') + ' · ' + classeKpi(v[0]).nome : 'nessun valore');
+      return true; }
+  }
+  if (st.materia === 'modellazione' && cas && cas.radice.visible) {
     if (ray.intersectObject(cas.pivot, true).some(h => h.object.isMesh && h.object.visible)) { if (!cas.su) solleva(cas); return true; }
   }
   if (st.materia === 'informatica' && INF) {
@@ -1664,6 +1742,7 @@ async function preparaVisore() {
       get S() { return S; }, get plastico() { return plastico; }, get sole() { return sole; },
       get cas() { return cas; }, get nuvF() { return nuvF; }, esploso: $('#esploso'),
       ICONE, SOTTOTITOLI,
+      KPI, caricaKpi, mostraKpi, classeKpi, kpiDiMassa,
       solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale, caricaInformatica, get INF() { return INF; }, transizione,
       imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
     });
