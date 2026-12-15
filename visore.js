@@ -912,6 +912,16 @@ function passoCarta(dt) {
   if (tCarta >= DUR_C) { cartaM.mesh.visible = false; tCarta = -1; }
 }
 
+// nel visore le nuvole di punti si disegnano con un punto ogni 3 (aerea) o ogni 2 (facciata), punti un po' più grandi
+function alleggerisciNuvole() {
+  A.parti.geomatica.traverse(o => {
+    if (!o.isPoints || o.userData.leggera) return;
+    const n = o.geometry.attributes.position.count, k = n > 800000 ? 3 : 2, idx = new Uint32Array(Math.ceil(n / k));
+    for (let i = 0, j = 0; i < n; i += k) idx[j++] = i;
+    o.geometry.setIndex(new T.BufferAttribute(idx, 1)); o.material.size *= 1.4; o.userData.leggera = true;
+  });
+}
+
 // ------------------------------------------------------------------ rotazione del plastico virtuale (attorno al centro)
 let ombraSubito = true, nOmbra = 0;
 function applicaRotazione() {
