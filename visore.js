@@ -19,7 +19,7 @@ export async function avvia(api) {
   renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(1); renderer.setSize(innerWidth, innerHeight);
   renderer.xr.enabled = true; renderer.xr.setReferenceSpaceType('local-floor');
-  renderer.xr.setFramebufferScaleFactor(.85);          // risoluzione un po' più bassa: il modello gira fluido
+  renderer.xr.setFramebufferScaleFactor(1);            // risoluzione piena del visore; la fluidità la regola la foveazione (vedi regolaFoveazione)
   renderer.shadowMap.autoUpdate = false;               // ombre ricalcolate solo ogni tanto (vedi fotogramma)
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
   renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
@@ -48,7 +48,7 @@ export async function entra() {
   const opz = { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking', 'anchors', 'plane-detection', 'hit-test'] };
   sessione = await navigator.xr.requestSession('immersive-ar', opz);
   await renderer.xr.setSession(sessione);
-  try { renderer.xr.setFoveation(1); } catch (e) {}
+  try { renderer.xr.setFoveation(fov.f); } catch (e) {}
   rif = renderer.xr.getReferenceSpace();
   sessione.addEventListener('end', () => { st.fase = 'fuori'; document.getElementById('visore-pagina').hidden = false; });
   document.getElementById('visore-pagina').hidden = true;
@@ -258,7 +258,7 @@ async function creaAncora(frame) {          // ancora del visore nella posa del 
 }
 function conferma() {
   st.fase = 'pronto'; mostraPlasticoVirtuale(st.virtuale); guida.mesh.visible = false;
-  A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu();
+  A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu(); mostraMateria(A.st.materia);
   avviso('Il menu è accanto al plastico: indica e pizzica. Trascinalo dalla barra in alto');
 }
 
@@ -838,44 +838,78 @@ function isola(on) {
   o.scala = o.scala * 1.8; o.alza = o.alza * .6; ombraSubito = true;
 }
 
-// ------------------------------------------------------------------ scheda animata al cambio di materia (come sul telefono)
-let cartaM = null, tCarta = 0;
-const iconaM = {};
-function immagineIcona(m) {
-  if (iconaM[m] || !A.ICONE?.[m]) return iconaM[m];
-  const stile = '<style>path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}circle{fill:#fff}.blocchi path{fill:rgba(255,255,255,.22)}</style>';
-  const svg = A.ICONE[m].replace(/<svg ([^>]*)>/, '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" $1>' + stile);
-  const img = new Image(); img.onload = () => { if (cartaM?.m === m) disegnaCarta(m); }; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-  return iconaM[m] = img;
+// ------------------------------------------------------------------ scheda animata al cambio di materia (come su telefono e iPad)
+// compare sopra il plastico: l'icona si disegna come nella pagina del telefono (stesse figure e tempi), poi si allarga e svanisce
+let cartaM = null, tCarta = -1, tRidisegno = 0;
+const DUR_C = 1.7, VIA_C = 1.15;
+const ICO_M = {
+  geomatica: { scan: ['M20 92 Q60 20 100 92', 'M34 92 Q60 42 86 92', 'M48 92 Q60 62 72 92'], drone: 'M48 26h24M60 26v8M44 22h8M68 22h8' },
+  modellazione: { blocchi: ['M30 86 L60 100 L90 86 L90 70 L60 84 L30 70Z', 'M30 66 L60 80 L90 66 L90 50 L60 64 L30 50Z', 'M38 46 L60 56 L82 46 L60 34Z'],
+    filo: 'M30 70 L30 50 L60 36 L90 50 L90 70 M60 64 L60 84 M38 46 L60 24 L82 46' },
+  informatica: { rete: 'M60 60 L24 34 M60 60 L96 30 M60 60 L22 88 M60 60 L98 90 M60 60 L60 16 M24 34 L60 16 L96 30 M22 88 L98 90',
+    nodi: [[60, 60, 8], [24, 34, 5], [96, 30, 5], [22, 88, 5], [98, 90, 5], [60, 16, 5]],
+    impulsi: [[24, 34, 60, 60, 0], [98, 90, 60, 60, .3], [60, 60, 96, 30, .15], [60, 60, 22, 88, .45]] }
+};
+const _pm = {};
+const path2 = d => _pm[d] ||= new Path2D(d);
+const easeOut = t => 1 - Math.pow(1 - Math.min(1, Math.max(0, t)), 3);
+const easeBack = t => { t = Math.min(1, Math.max(0, t)); const c = 1.7; return 1 + (c + 1) * Math.pow(t - 1, 3) + c * Math.pow(t - 1, 2); };
+function tracciaPath(x, d, lun, k) { x.setLineDash([lun, lun]); x.lineDashOffset = lun * (1 - easeOut(k)); x.stroke(path2(d)); x.setLineDash([]); }
+function disegnaIcona(x, m, t, col) {               // coordinate 0-120 come gli SVG del telefono
+  const I = ICO_M[m]; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = '#fff'; x.lineWidth = 2.4;
+  if (m === 'geomatica') {
+    x.strokeStyle = col; I.scan.forEach((d, i) => tracciaPath(x, d, 160, (t - i * .12) / 1));
+    for (let i = 0; i < 26; i++) { const k = easeOut((t - i * .035) / .4); if (k <= 0) continue;
+      x.globalAlpha = k; x.fillStyle = '#fff'; x.beginPath(); x.arc(18 + (i * 37) % 86, 70 + (i * 53) % 26, 2.2 * k, 0, 7); x.fill(); }
+    x.globalAlpha = 1; x.strokeStyle = '#fff'; x.lineWidth = 3;
+    x.save(); x.translate(8 * Math.sin(t / 1.4 * Math.PI - Math.PI / 2), 0); x.stroke(path2(I.drone)); x.restore();
+  } else if (m === 'modellazione') {
+    I.blocchi.forEach((d, i) => { const k = (t - i * .18) / .5; if (k <= 0) return;
+      x.save(); x.globalAlpha = Math.min(1, k * 2); x.translate(0, -30 * (1 - easeBack(k)));
+      x.fillStyle = col + '8c'; x.fill(path2(d)); x.strokeStyle = '#fff'; x.stroke(path2(d)); x.restore(); });
+    x.strokeStyle = col; x.lineWidth = 1.6; tracciaPath(x, I.filo, 260, (t - .55) / .9);
+  } else {
+    x.strokeStyle = 'rgba(255,255,255,.5)'; x.lineWidth = 1.6; tracciaPath(x, I.rete, 300, t / .8);
+    const s = .85 + .3 * (.5 - .5 * Math.cos(t * Math.PI));
+    I.nodi.forEach(([cx, cy, r]) => { x.beginPath(); x.arc(cx, cy, r * s, 0, 7); x.fillStyle = col; x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 2.4; x.stroke(); });
+    I.impulsi.forEach(([a, b, c, d, ini]) => { if (t < ini) return; const k = ((t - ini) % .9) / .9;
+      x.save(); x.shadowColor = '#fff'; x.shadowBlur = 6; x.fillStyle = '#fff'; x.beginPath(); x.arc(a + (c - a) * k, b + (d - b) * k, 3, 0, 7); x.fill(); x.restore(); });
+  }
 }
-function disegnaCarta(m) {
-  const P = cartaM; P.m = m; fondo(P, 60);
-  const x = P.ctx; x.fillStyle = MAT[m]; x.globalAlpha = .9; rett(x, 30, 40, 220, 220, 48); x.fill(); x.globalAlpha = 1;
-  const img = immagineIcona(m); if (img?.complete && img.naturalWidth) x.drawImage(img, 40, 50, 200, 200);
-  testo(P, m[0].toUpperCase() + m.slice(1), 290, 125, 58, '#fff', 700);
-  testo(P, A.SOTTOTITOLI?.[m] || '', 292, 190, 26, '#c9d3dc', 500);
-  P.tex.needsUpdate = true;
+function disegnaCarta(t) {
+  const P = cartaM, m = P.m, x = P.ctx, col = MAT[m], W = P.pw, H = P.ph;
+  x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, W, H);
+  fondo(P, 56);                                                                         // vetro come il menu
+  x.save(); rett(x, 0, 0, W, H, 56); x.clip();
+  const g = x.createRadialGradient(W / 2, H * .38, 10, W / 2, H * .38, W * .55);         // alone colorato come sul telefono
+  g.addColorStop(0, col + '73'); g.addColorStop(1, col + '00'); x.fillStyle = g; x.fillRect(0, 0, W, H); x.restore();
+  const sc = .55 + .53 * easeOut(t / 1.5), S = 230 * sc;                                 // l'icona si avvicina
+  x.save(); x.translate(W / 2 - S / 2, H * .38 - S / 2); x.scale(S / 120, S / 120);
+  x.shadowColor = col; x.shadowBlur = 18; disegnaIcona(x, m, t, col); x.restore();
+  const sale = (ini) => { const k = easeOut((t - ini) / .6); return [k, 10 * (1 - k)]; };
+  let [k, dy] = sale(.15); x.globalAlpha = k; testo(P, m[0].toUpperCase() + m.slice(1), W / 2, H * .74 + dy, 40, '#fff', 600, 'center');
+  [k, dy] = sale(.28); x.globalAlpha = k * .72;
+  x.save(); x.font = '500 15px "IBM Plex Sans", system-ui, sans-serif'; if ('letterSpacing' in x) x.letterSpacing = '2px';
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText((A.SOTTOTITOLI?.[m] || '').toUpperCase(), W / 2, H * .85 + dy); x.restore();
+  x.globalAlpha = 1; P.tex.needsUpdate = true;
 }
 function mostraMateria(m) {
-  if (!cartaM) { cartaM = creaPannello(720, 300, .42); scene.add(cartaM.mesh); }
-  disegnaCarta(m); cartaM.mesh.visible = true; tCarta = 1.8; davanti(cartaM, .9, .05);
+  if (!cartaM) { cartaM = creaPannello(520, 420, .34); cartaM.mesh.renderOrder = 994; scene.add(cartaM.mesh); }
+  cartaM.m = m; tCarta = 0; tRidisegno = 0; disegnaCarta(0); cartaM.mesh.visible = true; posaCarta();
+}
+function posaCarta() {                         // sopra il plastico, girata verso chi guarda (nella vista 1:1: davanti)
+  const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+  if (st.modo === 'vera' || !A.mondo.visible) { davanti(cartaM, .9, .05); return; }
+  const c = centroPlastico(); c.y += .3 + cartaM.h / 2;
+  cartaM.mesh.position.copy(c); cartaM.mesh.lookAt(testa);
 }
 function passoCarta(dt) {
-  if (!cartaM?.mesh.visible) return;
-  tCarta -= dt; const t = 1.8 - tCarta;
-  const a = Math.min(1, t / .25, Math.max(0, tCarta) / .45);
-  cartaM.mesh.material.opacity = a; cartaM.mesh.scale.setScalar(.92 + .08 * Math.min(1, t / .35));
-  if (tCarta <= 0) cartaM.mesh.visible = false;
-}
-
-// nel visore le nuvole di punti si disegnano con un punto ogni 3 (aerea) o ogni 2 (facciata), punti un po' più grandi
-function alleggerisciNuvole() {
-  A.parti.geomatica.traverse(o => {
-    if (!o.isPoints || o.userData.leggera) return;
-    const n = o.geometry.attributes.position.count, k = n > 800000 ? 3 : 2, idx = new Uint32Array(Math.ceil(n / k));
-    for (let i = 0, j = 0; i < n; i += k) idx[j++] = i;
-    o.geometry.setIndex(new T.BufferAttribute(idx, 1)); o.material.size *= 1.4; o.userData.leggera = true;
-  });
+  if (!cartaM?.mesh.visible || tCarta < 0) return;
+  tCarta += dt; tRidisegno -= dt;
+  if (tRidisegno <= 0) { disegnaCarta(tCarta); tRidisegno = 1 / 36; }                   // ridisegno a 36 Hz: leggero
+  const entra = Math.min(1, tCarta / .35), via = tCarta > VIA_C ? easeOut((tCarta - VIA_C) / .55) : 0;
+  cartaM.mesh.material.opacity = entra * (1 - via); cartaM.mesh.scale.setScalar(1 + .6 * via);
+  if (tCarta >= DUR_C) { cartaM.mesh.visible = false; tCarta = -1; }
 }
 
 // ------------------------------------------------------------------ rotazione del plastico virtuale (attorno al centro)
@@ -1005,6 +1039,15 @@ function passoDissolvenza(dt) {
 
 // ------------------------------------------------------------------ fotogramma
 let tPrec = 0, infVisore = false;
+// foveazione automatica: bordi più nitidi quando il visore ce la fa, più leggeri se scende sotto ~65 fotogrammi al secondo
+const fov = { f: .5, somma: 0, n: 0 };
+function regolaFoveazione(dt) {
+  fov.somma += dt; fov.n++;
+  if (fov.somma < 2) return;
+  const fps = fov.n / fov.somma, prima = fov.f; fov.somma = 0; fov.n = 0;
+  if (fps < 65) fov.f = Math.min(1, fov.f + .25); else if (fps > 70.5) fov.f = Math.max(.25, fov.f - .25);
+  if (fov.f !== prima) try { renderer.xr.setFoveation(fov.f); } catch (e) {}
+}
 function fotogramma(t, frame) {
   const dt = Math.min(.1, tPrec ? (t - tPrec) / 1000 : .016); tPrec = t;
   try {
@@ -1019,7 +1062,7 @@ function fotogramma(t, frame) {
       passoMira(frame);
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
-      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt);
+      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); if (frame) regolaFoveazione(dt);
       if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; alleggerisciNuvole(); }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
       if (A.INF && !infVisore) { infVisore = true;
