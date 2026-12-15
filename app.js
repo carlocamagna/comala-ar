@@ -1663,6 +1663,7 @@ async function preparaVisore() {
       THREE, mondo, parti, st, dato, unisci, ease, sollevabili,
       get S() { return S; }, get plastico() { return plastico; }, get sole() { return sole; },
       get cas() { return cas; }, get nuvF() { return nuvF; }, esploso: $('#esploso'),
+      ICONE, SOTTOTITOLI,
       solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale, caricaInformatica, get INF() { return INF; }, transizione,
       imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
     });

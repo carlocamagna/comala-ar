@@ -398,7 +398,7 @@ export function aggiorna(dt, forza = false) {
     C.zolla.visible = C.o.k > 0;
     const kk = inf.vicino ? 1 : C.o.k || 0; C.asta.scale.setScalar(inf.vicino ? 1 : 2.4 - 1.2 * kk); C.alone.scale.setScalar(inf.vicino ? .3 : 1 - .55 * kk);
   }
-  orologio.sprite.visible = !!A.visore?.() && inf.targhe;
+  orologio.sprite.visible = false;          // 15/12: niente orologio fluttuante sul plastico (intralciava): l’ora è nel menu
   if ((cambiato || forza) && orologio.sprite.visible) disegnaOrologio();
   if (pedoni) muoviPedoni(dt);
   if (cambiato) { inf.ultimo = i; cbs.forEach(f => f(true)); }

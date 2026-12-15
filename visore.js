@@ -328,17 +328,17 @@ function seleziona(g, giu) {
   const cas = A.cas;
   if (A.st.materia === 'modellazione' && cas && risale(ob, cas.pivot)) {
     if (!cas.su) { A.solleva(cas); vibra(); disegnaMenu(); return; }
-    g.presa = { tipo: 'oggetto', o: cas, yaw0: yawRaggio(g), rot0: cas.rot, d0: null, e0: +A.esploso.value };
+    g.presa = { tipo: 'oggetto', o: cas, ...inizioGiro(g), rot0: cas.rot, d0: null, e0: +A.esploso.value };
     return;
   }
   if (A.st.materia === 'geomatica' && A.nuvF && (ob.userData.tocca || risale(ob, A.nuvF.pivot))) {
     if (!A.nuvF.su) { A.solleva(A.nuvF); vibra(); disegnaMenu(); return; }
-    g.presa = { tipo: 'oggetto', o: A.nuvF, yaw0: yawRaggio(g), rot0: A.nuvF.rot };
+    g.presa = { tipo: 'oggetto', o: A.nuvF, ...inizioGiro(g), rot0: A.nuvF.rot };
     return;
   }
   if (A.st.materia === 'informatica' && A.INF) {
     const o = A.INF.toccabili().find(o => risale(ob, o.pivot));
-    if (o) { if (!o.su) { A.solleva(o); vibra(); disegnaMenu(); return; } g.presa = { tipo: 'oggetto', o, yaw0: yawRaggio(g), rot0: o.rot }; return; }
+    if (o) { if (!o.su) { A.solleva(o); vibra(); disegnaMenu(); return; } g.presa = { tipo: 'oggetto', o, ...inizioGiro(g), rot0: o.rot }; return; }
   }
   if (st.modo === 'vera') teletrasporto(h.point);
 }
@@ -347,6 +347,12 @@ async function vediDaVicino(o) {
   o.su ? A.abbassa(o) : A.solleva(o); disegnaMenu();
 }
 const risale = (o, p) => { for (let x = o; x; x = x.parent) if (x === p) return true; return false; };
+// pizzicando l'oggetto sollevato e spostando la mano a destra o a sinistra lo si gira (30 cm di gesto = mezzo giro)
+function inizioGiro(g) {
+  g.ctrl.updateMatrixWorld();
+  const cam = renderer.xr.getCamera(), r = new T.Vector3(1, 0, 0).applyQuaternion(cam.quaternion); r.y = 0; r.normalize();
+  return { p0: new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld), destra: r };
+}
 const yawRaggio = g => { const d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld); return Math.atan2(d.x, d.z); };
 function passoIngressi() {
   const prese = ingressi.filter(g => g.presa?.tipo === 'oggetto');
@@ -357,8 +363,8 @@ function passoIngressi() {
     A.esploso.value = THREEclamp(p.e0 + (d - p.d0) / .35, 0, 1);
   } else if (prese.length === 1) {                                     // una mano: si gira la caserma come una manopola
     const g = prese[0], p = g.presa; p.d0 = null;
-    let dy = yawRaggio(g) - p.yaw0; if (dy > Math.PI) dy -= 2 * Math.PI; if (dy < -Math.PI) dy += 2 * Math.PI;
-    p.o.rot = p.rot0 + dy * 3;
+    const dx = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).sub(p.p0).dot(p.destra);
+    p.o.rot = p.rot0 + dx / .3 * Math.PI;
   }
   for (const g of ingressi) if (g.presa?.tipo === 'sposta') {          // menu trascinato col raggio: resta dove lo lasci
     g.ctrl.updateMatrixWorld();
@@ -568,9 +574,10 @@ function disegnaMenu() {
   let y = 146;
   if (m === 'modellazione') {
     const cas = A.cas, su = cas?.su && !cas.ricompatta;
-    bottone(P, 'solleva', su ? 'Rimetti la caserma' : 'Solleva la caserma', 24, y, 288, 50, { on: su });
+    bottone(P, 'solleva', su ? 'Rimetti sul plastico' : 'Solleva la caserma', 24, y, 288, 50, { on: su });
     bottone(P, 'vera', st.modo === 'vera' ? 'Torna al plastico' : 'Facciata 1:1', 328, y, 288, 50, { on: st.modo === 'vera' });
     y += 66;
+    if (su) y = rigaSollevato(P, y, 'la caserma');
     if (su) { cursore(P, 'esploso', 'Esploso  ·  oppure allontana le mani sulla caserma', +A.esploso.value, 40, y, 560); y += 74; }
     x.fillStyle = 'rgba(255,255,255,.08)'; x.fillRect(28, y + 2, 584, 1.5);
     testo(P, 'KPI sulle masse', 28, y + 22, 18, '#9aa7b4');
@@ -587,9 +594,10 @@ function disegnaMenu() {
     y += 8;
   } else if (m === 'geomatica') {
     const n = A.nuvF, su = n?.su && !n.ricompatta;
-    bottone(P, 'solleva', su ? 'Rimetti caserma e nuvola' : 'Solleva caserma e nuvola', 24, y, 380, 50, { on: su });
+    bottone(P, 'solleva', su ? 'Rimetti sul plastico' : 'Solleva caserma e nuvola', 24, y, 380, 50, { on: su });
     bottone(P, 'vis-aerea', 'Nuvola aerea', 420, y, 196, 50, { on: A.st.aerea });
     y += 70;
+    if (su) y = rigaSollevato(P, y, 'la facciata');
     bottone(P, 'vera', st.modo === 'vera' ? 'Torna al plastico' : 'Facciata 1:1 con la nuvola', 24, y, 592, 50, { on: st.modo === 'vera' });
     y += 70;
     y = testoA(P, 'La nuvola della facciata dell’area 2 si vede sollevando la caserma, oppure a grandezza naturale nella vista 1:1.', 28, y, 580, 17) + 18;
@@ -606,6 +614,12 @@ function disegnaMenu() {
   }
   fondoDietro(P, y);
   P.tex.needsUpdate = true;
+}
+function rigaSollevato(P, y, cosa) {             // come sul telefono: isola l'oggetto, giralo (anche col gesto)
+  bottone(P, 'isola', st.isola ? 'Mostra il plastico' : 'Isola ' + cosa, 24, y, 288, 50, { on: !!st.isola });
+  bottone(P, 'gira-s', '⟲', 328, y, 140, 50); bottone(P, 'gira-d', '⟳', 476, y, 140, 50);
+  y += 58;
+  return testoA(P, 'Per girarla: pizzicala e sposta la mano a destra o a sinistra. Puoi anche camminarci intorno.', 28, y + 4, 580, 15, '#8593a0') + 14;
 }
 function disegnaOpzioni(P) {
   let y = 80;
@@ -641,8 +655,11 @@ function premiPannello(mesh, uv, g, poke = false) {
   if (z.cursore) { g.presa = { tipo: 'cursore', zona: z }; trascinaCursore(g.presa, uv); return; }
   const id = z.id;
   if (id === 'pag-imp') st.pagina = st.pagina === 'imp' ? 'materia' : 'imp';
-  else if (id.startsWith('mat-')) { if (st.modo === 'vera' && id !== 'mat-modellazione' && id !== 'mat-geomatica') vaiVera(false); A.impostaMateria(id.slice(4)); colora(); }
-  else if (id === 'solleva') { const o = A.st.materia === 'modellazione' ? A.cas : A.nuvF; if (o) { if (st.modo === 'vera') vaiVera(false); o.su ? A.abbassa(o) : A.solleva(o); } }
+  else if (id.startsWith('mat-')) { const nm = id.slice(4); if (st.modo === 'vera' && id !== 'mat-modellazione' && id !== 'mat-geomatica') vaiVera(false); isola(false);
+    if (nm !== A.st.materia) mostraMateria(nm); A.impostaMateria(nm); colora(); }
+  else if (id === 'solleva') { const o = A.st.materia === 'modellazione' ? A.cas : A.nuvF; if (o) { if (st.modo === 'vera') vaiVera(false); if (o.su) { isola(false); A.abbassa(o); } else A.solleva(o); } }
+  else if (id === 'isola') isola(!st.isola);
+  else if (id === 'gira-s' || id === 'gira-d') { const o = A.st.materia === 'modellazione' ? A.cas : A.nuvF; if (o) o.rot += (id === 'gira-d' ? -1 : 1) * Math.PI / 4; }
   else if (id === 'vera') vaiVera(st.modo !== 'vera');
   else if (id.startsWith('kpi-')) { st.kpi = id === 'kpi-no' ? null : id.slice(4); mostraKpi(); }
   else if (id.startsWith('vis-')) { const k = id.slice(4); A.st[k] = !A.st[k]; visibilita(k); }
@@ -748,6 +765,51 @@ function avviso(t) {
   P.tex.needsUpdate = true; P.mesh.visible = true; tAvviso = 3.2; davanti(P, .7, .28);
 }
 
+// ------------------------------------------------------------------ isola: resta solo l'oggetto sollevato, più grande
+function isola(on) {
+  if (!on) {
+    if (!st.isola) return;
+    const z = st.isola; z.nascosti.forEach(o => { o.visible = true; }); z.o.scala = z.scala; z.o.alza = z.alza; st.isola = null; ombraSubito = true; return;
+  }
+  const o = A.st.materia === 'modellazione' ? A.cas : A.nuvF; if (!o || !o.su || st.isola) return;
+  const z = st.isola = { o, nascosti: [], scala: o.scala, alza: o.alza };
+  for (let x = o.radice; x && x.parent; x = x.parent) {
+    for (const f of x.parent.children) if (f !== x && f.visible && !f.isLight && f !== A.sole.target) { f.visible = false; z.nascosti.push(f); }
+    if (x.parent === A.mondo) break;
+  }
+  o.scala = o.scala * 1.8; o.alza = o.alza * .6; ombraSubito = true;
+}
+
+// ------------------------------------------------------------------ scheda animata al cambio di materia (come sul telefono)
+let cartaM = null, tCarta = 0;
+const iconaM = {};
+function immagineIcona(m) {
+  if (iconaM[m] || !A.ICONE?.[m]) return iconaM[m];
+  const stile = '<style>path{fill:none;stroke:#fff;stroke-width:4;stroke-linecap:round;stroke-linejoin:round}circle{fill:#fff}.blocchi path{fill:rgba(255,255,255,.22)}</style>';
+  const svg = A.ICONE[m].replace(/<svg ([^>]*)>/, '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="240" $1>' + stile);
+  const img = new Image(); img.onload = () => { if (cartaM?.m === m) disegnaCarta(m); }; img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  return iconaM[m] = img;
+}
+function disegnaCarta(m) {
+  const P = cartaM; P.m = m; fondo(P, 60);
+  const x = P.ctx; x.fillStyle = MAT[m]; x.globalAlpha = .9; rett(x, 30, 40, 220, 220, 48); x.fill(); x.globalAlpha = 1;
+  const img = immagineIcona(m); if (img?.complete && img.naturalWidth) x.drawImage(img, 40, 50, 200, 200);
+  testo(P, m[0].toUpperCase() + m.slice(1), 290, 125, 58, '#fff', 700);
+  testo(P, A.SOTTOTITOLI?.[m] || '', 292, 190, 26, '#c9d3dc', 500);
+  P.tex.needsUpdate = true;
+}
+function mostraMateria(m) {
+  if (!cartaM) { cartaM = creaPannello(720, 300, .42); scene.add(cartaM.mesh); }
+  disegnaCarta(m); cartaM.mesh.visible = true; tCarta = 1.8; davanti(cartaM, .9, .05);
+}
+function passoCarta(dt) {
+  if (!cartaM?.mesh.visible) return;
+  tCarta -= dt; const t = 1.8 - tCarta;
+  const a = Math.min(1, t / .25, Math.max(0, tCarta) / .45);
+  cartaM.mesh.material.opacity = a; cartaM.mesh.scale.setScalar(.92 + .08 * Math.min(1, t / .35));
+  if (tCarta <= 0) cartaM.mesh.visible = false;
+}
+
 // ------------------------------------------------------------------ rotazione del plastico virtuale (attorno al centro)
 let ombraSubito = true, nOmbra = 0;
 function applicaRotazione() {
@@ -828,7 +890,7 @@ async function vaiVera(on, punto = null) {
   if (on === (st.modo === 'vera') && !punto) return;
   await dissolvenza(async () => {
     const { mondo, S } = A;
-    A.sollevabili.forEach(o => { o.su = false; o.k = 0; o.ricompatta = null; });
+    isola(false); A.sollevabili.forEach(o => { o.su = false; o.k = 0; o.ricompatta = null; });
     A.esploso.value = 0; scheda.mesh.visible = false;
     if (on) {
       st.modo = 'vera'; st.punto = punto;
@@ -889,7 +951,7 @@ function fotogramma(t, frame) {
       passoMira(frame);
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
-      passoIngressi(); passoMenu(dt); passoDissolvenza(dt);
+      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt);
       if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
       if (A.INF && !infVisore) { infVisore = true;
