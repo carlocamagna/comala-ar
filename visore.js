@@ -6,7 +6,8 @@
 //  · KPI sulle masse (Modellazione), ombre con il sole vero di Torino, vista 1:1 davanti alla facciata dell'area 2.
 // Unità: nel mondo XR metri; il modello (mondo) resta in mm del plastico (1 m reale = 1 mm), scalato di 0,001.
 let T, A, renderer, scene, camera, sessione, rif;
-const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true, senza: false, rotP: 0, ridotto: false };
+const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true, senza: false, rotP: 0, ridotto: false, scalaMenu: +(leggiPresto('comala-menu') || 1) };
+function leggiPresto(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
 const ancora = { g: null, xr: null, chiesta: null, mat: null };
 let vera, cielo, buio, catcher, tappeto, kpiMesh, kpiDati, scheda, menu, avvisoP, guida;
 const ingressi = [];                         // { i, src, ctrl, grip, mano, raggio, punto, hover, premuto, presa }
@@ -296,13 +297,47 @@ function bersagli() {
   if (st.modo === 'vera') b.push(A.plastico, A.mondo.getObjectByName('strade'));
   return b;
 }
+// oggetti che si possono toccare (sollevare) nella materia attiva
+function toccabiliAttivi() {
+  if (st.fase !== 'pronto' || st.modo !== 'plastico') return [];
+  const m = A.st.materia;
+  if (m === 'modellazione' && A.cas) return [A.cas];
+  if (m === 'geomatica' && A.nuvF) return [A.nuvF];
+  if (m === 'informatica' && A.INF) return A.INF.visibili();
+  return [];
+}
+function sferaDi(o) {                     // centro e raggio (mondo) dell'oggetto, dalla sua scatola in coordinate locali
+  if (!o._sfera) {
+    o.pivot.updateMatrixWorld(true);
+    const b = new T.Box3().setFromObject(o.pivot), inv = o.pivot.matrixWorld.clone().invert();
+    const c = b.getCenter(new T.Vector3()).applyMatrix4(inv), r = b.getSize(new T.Vector3()).length() / 2 / o.pivot.getWorldScale(new T.Vector3()).x;
+    o._sfera = { c, r };
+  }
+  const c = o._sfera.c.clone().applyMatrix4(o.pivot.matrixWorld);
+  return { c, r: o._sfera.r * o.pivot.getWorldScale(new T.Vector3()).x };
+}
+function miraAssistita(o, d, lim) {
+  let best = null, bestA = Infinity;
+  for (const t of toccabiliAttivi()) {
+    if (!visibileRisalendo(t.pivot)) continue;
+    const { c, r } = sferaDi(t), v = c.clone().sub(o), dist = v.length();
+    if (dist > lim) continue;
+    const ang = v.angleTo(d), tol = Math.atan2(r, dist) + 4 * Math.PI / 180;      // 4° di margine attorno all'oggetto
+    if (ang < tol && ang < bestA) { bestA = ang; best = { object: t.pivot, point: c, distance: dist, assistito: t }; }
+  }
+  return best;
+}
 function puntaRaggio(g) {
   g.ctrl.updateMatrixWorld();
   const o = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld);
   const d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld);
   ray.set(o, d); ray.far = st.modo === 'vera' ? 200 : 4;
-  const h = ray.intersectObjects(bersagli().flatMap(maglie), false).find(x => visibileRisalendo(x.object) &&
+  let h = ray.intersectObjects(bersagli().flatMap(maglie), false).find(x => visibileRisalendo(x.object) &&
     !(x.object === menu.mesh && (1 - x.uv.y) * menu.ph > menu.hUsata));
+  const pannello = h && (h.object === menu.mesh || h.object === guida.mesh || h.object === scheda.mesh);
+  if (!pannello && !(h && toccabiliAttivi().some(t => risale(h.object, t.pivot)))) {
+    const a = miraAssistita(o, d, h ? h.distance + .3 : 4); if (a) h = a;
+  }
   return { o, d, h };
 }
 const _maglie = new WeakMap();           // solo le mesh (le linee dei bordi non servono al puntamento)
@@ -385,6 +420,26 @@ function passoIngressi() {
     if (nuovo !== g.hover) { g.hover = nuovo; menu.hover = ingressi.map(x => x.hover).find(Boolean) || null; disegnaMenu(); }
   }
   pokeMenu();
+  passoAlone();
+}
+let alone = null, miraPrima = null;
+function passoAlone() {
+  if (!alone) {
+    alone = new T.Mesh(new T.RingGeometry(.92, 1, 64), new T.MeshBasicMaterial({ color: 0x5ee7ff, transparent: true, opacity: .75, depthTest: false, side: T.DoubleSide }));
+    alone.renderOrder = 995; scene.add(alone);
+  }
+  let mirato = null;
+  for (const g of ingressi) {
+    if (!g.src || g.presa) continue;
+    const { h } = puntaRaggio(g); if (!h) continue;
+    const t = toccabiliAttivi().find(t => risale(h.object, t.pivot)); if (t) { mirato = t; break; }
+  }
+  alone.visible = !!mirato;
+  if (mirato) {
+    const { c, r } = sferaDi(mirato), cam = renderer.xr.getCamera();
+    alone.position.copy(c); alone.quaternion.copy(cam.quaternion); alone.scale.setScalar(Math.max(.02, r * .8));
+  }
+  if (mirato !== miraPrima) { if (mirato) for (const g of ingressi) g.src?.gamepad?.hapticActuators?.[0]?.pulse?.(.15, 15); miraPrima = mirato; }
 }
 // il dito indice destro può anche «premere» i pulsanti del menu toccandolo
 function pokeMenu() {
@@ -466,6 +521,8 @@ function zonaA(P, uv) { const px = uv.x * P.pw, py = (1 - uv.y) * P.ph; return P
 
 // ------------------------------------------------------------------ icone tonde (tracciati SVG 24×24 disegnati su canvas)
 const ICO = {
+  meno: ['M6.5 12h11', 0],
+  piu: ['M6.5 12h11M12 6.5v11', 0],
   play: ['M9 6.2v11.6c0 .8.9 1.3 1.6.8l8.6-5.8c.6-.4.6-1.2 0-1.6L10.6 5.4C9.9 4.9 9 5.4 9 6.2z', 1],
   pausa: ['M8 5.5h2.6v13H8zM13.4 5.5H16v13h-2.6z', 1],
   persone: ['M12 7.5a3 3 0 1 1-6 0a3 3 0 1 1 6 0M3.5 19.5v-.8a5.5 5.5 0 0 1 11 0v.8M19.4 8.5a2.3 2.3 0 1 1-4.6 0a2.3 2.3 0 1 1 4.6 0M16.8 13.6a4.3 4.3 0 0 1 4 4.3v1.6', 0],
@@ -568,6 +625,8 @@ function disegnaMenu() {
   icona(P, 'regola', 592, 35, P.hover === 'pag-imp' ? 21 : 19, { fondo: st.pagina === 'imp' ? '#5ee7ff' : 'rgba(255,255,255,.16)', glifo: st.pagina === 'imp' ? '#071016' : '#fff' });
   P.zone.push({ id: 'pag-imp', a: 568, b: 11, w: 48, h: 48 });
   { const x = P.ctx; x.fillStyle = 'rgba(255,255,255,.28)'; rett(x, 290, 30, 64, 6, 3); x.fill(); }   // maniglia per trascinare
+  icona(P, 'meno', 440, 35, P.hover === 'menu-' ? 21 : 19); P.zone.push({ id: 'menu-', a: 416, b: 11, w: 48, h: 48 });
+  icona(P, 'piu', 490, 35, P.hover === 'menu+' ? 21 : 19); P.zone.push({ id: 'menu+', a: 466, b: 11, w: 48, h: 48 });
   if (st.ridotto) { fondoDietro(P, 70); P.tex.needsUpdate = true; return; }
   if (st.pagina === 'imp') { fondoDietro(P, disegnaOpzioni(P)); P.tex.needsUpdate = true; return; }
   ['geomatica', 'modellazione', 'informatica'].forEach((k, i) => bottone(P, 'mat-' + k, k[0].toUpperCase() + k.slice(1), 24 + i * 200, 72, 188, 50, { on: m === k, colore: MAT[k] }));
@@ -598,9 +657,7 @@ function disegnaMenu() {
     bottone(P, 'vis-aerea', 'Nuvola aerea', 420, y, 196, 50, { on: A.st.aerea });
     y += 70;
     if (su) y = rigaSollevato(P, y, 'la facciata');
-    bottone(P, 'vera', st.modo === 'vera' ? 'Torna al plastico' : 'Facciata 1:1 con la nuvola', 24, y, 592, 50, { on: st.modo === 'vera' });
-    y += 70;
-    y = testoA(P, 'La nuvola della facciata dell’area 2 si vede sollevando la caserma, oppure a grandezza naturale nella vista 1:1.', 28, y, 580, 17) + 18;
+    y = testoA(P, 'La nuvola della facciata dell’area 2 si vede sollevando la caserma: «Isola» per guardarla da sola.', 28, y, 580, 17) + 18;
   } else if (A.INF?.stato.pronta) {
     y = disegnaInformatica(P, y);
   } else {
@@ -655,7 +712,7 @@ function premiPannello(mesh, uv, g, poke = false) {
   if (z.cursore) { g.presa = { tipo: 'cursore', zona: z }; trascinaCursore(g.presa, uv); return; }
   const id = z.id;
   if (id === 'pag-imp') st.pagina = st.pagina === 'imp' ? 'materia' : 'imp';
-  else if (id.startsWith('mat-')) { const nm = id.slice(4); if (st.modo === 'vera' && id !== 'mat-modellazione' && id !== 'mat-geomatica') vaiVera(false); isola(false);
+  else if (id.startsWith('mat-')) { const nm = id.slice(4); if (st.modo === 'vera' && id !== 'mat-modellazione') vaiVera(false); isola(false);
     if (nm !== A.st.materia) mostraMateria(nm); A.impostaMateria(nm); colora(); }
   else if (id === 'solleva') { const o = A.st.materia === 'modellazione' ? A.cas : A.nuvF; if (o) { if (st.modo === 'vera') vaiVera(false); if (o.su) { isola(false); A.abbassa(o); } else A.solleva(o); } }
   else if (id === 'isola') isola(!st.isola);
@@ -670,6 +727,7 @@ function premiPannello(mesh, uv, g, poke = false) {
   else if (id === 'esci') { sessione?.end(); }
   else if (id === 'fissa') st.menuFisso = !st.menuFisso;
   else if (id === 'riduci') st.ridotto = !st.ridotto;
+  else if (id === 'menu-' || id === 'menu+') { st.scalaMenu = THREEclamp(Math.round((st.scalaMenu + (id === 'menu+' ? .2 : -.2)) * 10) / 10, .6, 2); scrivi('comala-menu', String(st.scalaMenu)); }
   else if (id === 'rot-s' || id === 'rot-d') { st.rotP += (id === 'rot-d' ? -1 : 1) * Math.PI / 4; applicaRotazione(); }
   else if (id === 'rot-0') { st.rotP = 0; applicaRotazione(); }
   else if (id.startsWith('inf-')) {
@@ -690,7 +748,7 @@ const altezzaMenu = () => (menu.hUsata || menu.ph) / menu.ph * menu.h;
 // trascinato dalla barra in alto resta dove lo lasci (lo spillo lo rimette accanto al plastico)
 function passoMenu(dt) {
   if (st.fase !== 'pronto') { menu.mesh.visible = false; return; }
-  menu.mesh.visible = true; menu.mesh.material.opacity = 1; menu.mesh.scale.setScalar(1);
+  menu.mesh.visible = true; menu.mesh.material.opacity = 1; menu.mesh.scale.setScalar(st.scalaMenu);
   if (st.menuFisso || ingressi.some(g => g.presa?.tipo === 'sposta')) return;
   const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
   if (testa.lengthSq() < 1e-6) return;
@@ -703,7 +761,7 @@ function passoMenu(dt) {
     if (u.lengthSq() < 1e-4) u.set(0, 0, 1); u.normalize();
     const r = new T.Vector3(u.z, 0, -u.x);           // destra di chi guarda il plastico
     const R = Math.max(A.S.W, A.S.H) / 2000;
-    voluto = c.clone().addScaledVector(r, R + .18).addScaledVector(u, .1); voluto.y = Math.max(c.y + .36, testa.y - .45);   // plastico sul pavimento: menu comunque a portata di mano
+    voluto = c.clone().addScaledVector(r, R + .04 + menu.w * st.scalaMenu / 2).addScaledVector(u, .1); voluto.y = Math.max(c.y + .36, testa.y - .45);   // plastico sul pavimento: menu comunque a portata di mano
   }
   if (!menu.posato || menu.mesh.position.distanceTo(voluto) > 2) { menu.mesh.position.copy(voluto); menu.posato = true; }
   else menu.mesh.position.lerp(voluto, 1 - Math.exp(-dt * 2.5));
@@ -808,6 +866,16 @@ function passoCarta(dt) {
   const a = Math.min(1, t / .25, Math.max(0, tCarta) / .45);
   cartaM.mesh.material.opacity = a; cartaM.mesh.scale.setScalar(.92 + .08 * Math.min(1, t / .35));
   if (tCarta <= 0) cartaM.mesh.visible = false;
+}
+
+// nel visore le nuvole di punti si disegnano con un punto ogni 3 (aerea) o ogni 2 (facciata), punti un po' più grandi
+function alleggerisciNuvole() {
+  A.parti.geomatica.traverse(o => {
+    if (!o.isPoints || o.userData.leggera) return;
+    const n = o.geometry.attributes.position.count, k = n > 800000 ? 3 : 2, idx = new Uint32Array(Math.ceil(n / k));
+    for (let i = 0, j = 0; i < n; i += k) idx[j++] = i;
+    o.geometry.setIndex(new T.BufferAttribute(idx, 1)); o.material.size *= 1.4; o.userData.leggera = true;
+  });
 }
 
 // ------------------------------------------------------------------ rotazione del plastico virtuale (attorno al centro)
@@ -952,7 +1020,7 @@ function fotogramma(t, frame) {
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
       passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt);
-      if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; }
+      if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; alleggerisciNuvole(); }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
       if (A.INF && !infVisore) { infVisore = true;
         A.INF.toccabili().forEach(o => { if (o.nome.startsWith('inf-')) { o.alza = 80; o.scala = 1.8; } else { o.alza = 60; o.scala = 8; } });
@@ -972,4 +1040,4 @@ function scrivi(k, v) { try { if (v) localStorage.setItem(k, v); else localStora
 
 // per le prove con l'emulatore (nessun effetto sul visore)
 export const prova = { st, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
-  get menu() { return menu; }, get guida() { return guida; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };
+  get menu() { return menu; }, get guida() { return guida; }, get A() { return A; }, sferaDi, get alone() { return alone; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };
