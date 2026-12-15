@@ -148,7 +148,41 @@ function puntaDestra() {                // punta dell'indice destro (mano) o del
   }
   return null;
 }
+// posa del plastico virtuale: il raggio della mano trova il tavolo o il pavimento (hit-test del visore; se non c'è,
+// il piano del pavimento) e lì si vede il contorno del plastico, girato verso chi guarda
+let sagoma = null;
+function passoMira(frame) {
+  if (!sagoma) {
+    const W = A.S.W / 1000, H = A.S.H / 1000, pts = [[-W / 2, -H / 2], [W / 2, -H / 2], [W / 2, H / 2], [-W / 2, H / 2], [-W / 2, -H / 2]];
+    sagoma = new T.Group();
+    sagoma.add(new T.Line(new T.BufferGeometry().setFromPoints(pts.map(([x, z]) => new T.Vector3(x, 0, z))), new T.LineBasicMaterial({ color: 0x5ee7ff })));
+    const piano = new T.Mesh(new T.PlaneGeometry(W, H), new T.MeshBasicMaterial({ color: 0x5ee7ff, transparent: true, opacity: .18, depthWrite: false, side: T.DoubleSide }));
+    piano.rotation.x = -Math.PI / 2; sagoma.add(piano);
+    sagoma.add(new T.Mesh(new T.RingGeometry(.012, .018, 32).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: 0x5ee7ff, side: T.DoubleSide })));
+    sagoma.renderOrder = 990; scene.add(sagoma);
+  }
+  let vista = null;
+  for (const g of ingressi) {
+    g.mira = null;
+    if (!g.src || st.fase !== 'posa') continue;
+    if (puntaRaggio(g).h) continue;                                      // sta indicando la guida
+    let p = null;
+    if (g.hit && frame) { const r = frame.getHitTestResults(g.hit); const pose = r[0]?.getPose(rif); if (pose) p = new T.Vector3().copy(pose.transform.position); }
+    if (!p) {
+      g.ctrl.updateMatrixWorld();
+      const o = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld), d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld);
+      if (d.y < -.05) { const t = -o.y / d.y; if (t < 8) p = o.addScaledVector(d, t); }
+    }
+    if (p) { g.mira = p; if (!vista || g.src.handedness === 'right') vista = p; }
+  }
+  sagoma.visible = !!vista;
+  if (vista) {
+    const testa = new T.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld), f = vista.clone().sub(testa); f.y = 0;
+    sagoma.position.copy(vista).add(new T.Vector3(0, .002, 0)); sagoma.rotation.set(0, Math.atan2(-f.x, -f.z), 0);
+  }
+}
 function passoAllineamento(dt) {
+  if (st.fase === 'posa') { if (al.anello) al.anello.visible = false; return; }   // posa: si indica e si pizzica (vedi passoMira)
   const t = puntaDestra(); al.anello.visible = !!t;
   if (!t) return;
   al.anello.position.copy(t.p); al.anello.quaternion.copy(renderer.xr.getCamera().quaternion);
@@ -165,7 +199,7 @@ function vicinoGuida(p) {
   const l = guida.mesh.worldToLocal(p.clone()), w = guida.mesh.geometry.parameters;
   return Math.abs(l.z) < .08 && Math.abs(l.x) < w.width / 2 + .06 && Math.abs(l.y) < w.height / 2 + .06;
 }
-// senza plastico stampato: si tocca il tavolo dove va il centro del plastico (o «Mettilo davanti a me»);
+// senza plastico stampato: si tocca il tavolo dove va il centro del plastico (o «Mettilo sul pavimento»);
 // il plastico virtuale si gira verso chi guarda, con il lato dei marker 1 e 2 davanti
 function iniziaPosa() {
   st.rotP = 0; applicaRotazione();
@@ -190,7 +224,9 @@ function posaVirtuale(p, inAria = false) {
 function davantiAMe() {
   const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
   const f = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); f.y = 0; f.normalize();
-  const p = testa.clone().addScaledVector(f, .45 + A.S.H / 2000); p.y = Math.max(.6, testa.y - .55);
+  // appoggiato sul pavimento vero (y = 0 nello spazio «local-floor»), con il bordo vicino a circa 40 cm dai piedi:
+  // l'ancora del visore lo tiene fermo nella stanza e ci si può camminare intorno
+  const p = testa.clone().addScaledVector(f, .4 + A.S.H / 2000); p.y = .003;
   posaVirtuale(p, true);
 }
 function registraAngolo(p) {
@@ -237,8 +273,9 @@ function creaIngressi() {
     const punto = new T.Mesh(new T.SphereGeometry(.004, 12, 8), new T.MeshBasicMaterial({ color: 0x5ee7ff, depthTest: false }));
     punto.renderOrder = 997; scene.add(punto);
     const g = { i, src: null, ctrl, grip, mano, raggio, punto, hover: null, premuto: false, presa: null, tocco: false };
-    ctrl.addEventListener('connected', e => { g.src = e.data; });
-    ctrl.addEventListener('disconnected', () => { g.src = null; g.presa = null; });
+    ctrl.addEventListener('connected', e => { g.src = e.data; g.hit = null;
+      if (sessione?.requestHitTestSource && e.data.targetRaySpace) sessione.requestHitTestSource({ space: e.data.targetRaySpace }).then(h => { g.hit = h; }).catch(() => {}); });
+    ctrl.addEventListener('disconnected', () => { g.src = null; g.presa = null; g.hit?.cancel?.(); g.hit = null; g.mira = null; });
     ctrl.addEventListener('selectstart', () => seleziona(g, true));
     ctrl.addEventListener('selectend', () => seleziona(g, false));
     ingressi.push(g);
@@ -279,7 +316,8 @@ function visibileRisalendo(o) { for (let x = o; x; x = x.parent) if (!x.visible)
 function seleziona(g, giu) {
   g.premuto = giu;
   if (!giu) { if (g.presa?.tipo === 'cursore') disegnaMenu(); g.presa = null; return; }
-  if ((st.fase === 'allinea' || st.fase === 'posa') && g.src && !g.src.hand && g.src.handedness === 'right' && !puntaRaggio(g).h) {
+  if (st.fase === 'posa') { if (!puntaRaggio(g).h) { if (g.mira) posaVirtuale(g.mira.clone(), true); return; } }
+  else if (st.fase === 'allinea' && g.src && !g.src.hand && g.src.handedness === 'right' && !puntaRaggio(g).h) {
     const p = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld); (st.fase === 'posa' ? posaVirtuale : registraAngolo)(p); return; }
   const { h } = puntaRaggio(g); if (!h) return;
   const ob = h.object;
@@ -648,7 +686,7 @@ function passoMenu(dt) {
     if (u.lengthSq() < 1e-4) u.set(0, 0, 1); u.normalize();
     const r = new T.Vector3(u.z, 0, -u.x);           // destra di chi guarda il plastico
     const R = Math.max(A.S.W, A.S.H) / 2000;
-    voluto = c.clone().addScaledVector(r, R + .18).addScaledVector(u, .1); voluto.y = c.y + .36;
+    voluto = c.clone().addScaledVector(r, R + .18).addScaledVector(u, .1); voluto.y = Math.max(c.y + .36, testa.y - .45);   // plastico sul pavimento: menu comunque a portata di mano
   }
   if (!menu.posato || menu.mesh.position.distanceTo(voluto) > 2) { menu.mesh.position.copy(voluto); menu.posato = true; }
   else menu.mesh.position.lerp(voluto, 1 - Math.exp(-dt * 2.5));
@@ -686,12 +724,12 @@ function mostraGuida(tipo, nota = '') {
     angolo2: 'Ora tocca allo stesso modo l’angolo vicino al marker 2 (in basso a destra, pezzo B1).',
     controllo: 'Il plastico virtuale bianco deve coprire quello stampato. Se è spostato, rifai l’aggancio toccando gli angoli con più precisione.',
     ripresa: st.senza ? 'Ho ritrovato il punto in cui avevi messo il plastico virtuale.' : 'Ho ritrovato la posizione salvata nel visore. Se il plastico non è stato spostato, puoi iniziare.',
-    posa: 'Tocca con la punta dell’indice destro il tavolo, nel punto dove vuoi il centro del plastico, e tieni fermo il dito finché il cerchio si chiude (con il controller: appoggia la punta e premi il grilletto). Il plastico si gira verso di te. Senza tavolo: «Mettilo davanti a me».',
-    controlloV: 'Il plastico virtuale (54,5 × 66,2 cm) è appoggiato sul tavolo, con il tappetino dei marker. Se non ti piace la posizione, rimettilo.' }[tipo];
+    posa: 'Indica con la mano (o con il controller) il punto del tavolo o del pavimento dove vuoi il plastico: compare il suo contorno appoggiato lì. Pizzica (o premi il grilletto) per fissarlo. Poi ci puoi camminare intorno.',
+    controlloV: 'Il plastico virtuale (54,5 × 66,2 cm) è fissato nella stanza: puoi girarci intorno. Se non ti piace la posizione, rimettilo.' }[tipo];
   let y = testoA(P, corpo, 36, 92, 828, 24);
   if (nota) y = testoA(P, nota, 36, y + 6, 828, 22, '#fbbf24');
   if (tipo === 'controllo' || tipo === 'ripresa' || tipo === 'controlloV') { bottone(P, 'ok', 'Va bene, inizia', 36, 300, 400, 58, { on: true }); bottone(P, 'rifai', st.senza ? 'Rimettilo' : 'Rifai l’aggancio', 456, 300, 400, 58); }
-  else if (tipo === 'posa') { bottone(P, 'davanti', 'Mettilo davanti a me', 36, 300, 400, 58, { on: true }); bottone(P, 'stampato', 'Ho il plastico stampato', 456, 300, 400, 58); }
+  else if (tipo === 'posa') { bottone(P, 'davanti', 'Mettilo sul pavimento', 36, 300, 400, 58, { on: true }); bottone(P, 'stampato', 'Ho il plastico stampato', 456, 300, 400, 58); }
   else { if (tipo === 'angolo1') bottone(P, 'senza', 'Non ho il plastico: usa quello virtuale', 36, 300, 520, 54, { piccolo: true });
     bottone(P, 'rifai', 'Ricomincia', 656, 300, 200, 54, { piccolo: true }); }
   P.tex.needsUpdate = true; P.mesh.visible = true; guida.posata = false;
@@ -848,6 +886,7 @@ function fotogramma(t, frame) {
           if (st.fase === 'ripresa' && !A.mondo.visible) { A.mondo.visible = true; mostraPlasticoVirtuale(true); } }
       }
       if (st.fase === 'allinea' || st.fase === 'posa') passoAllineamento(dt);
+      passoMira(frame);
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
       passoIngressi(); passoMenu(dt); passoDissolvenza(dt);
