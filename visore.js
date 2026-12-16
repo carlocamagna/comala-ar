@@ -924,7 +924,17 @@ function disegnaIcona(x, m, t, col) {               // coordinate 0-120 come gli
       x.save(); x.globalAlpha = Math.min(1, k * 2); x.translate(0, -30 * (1 - easeBack(k)));
       x.fillStyle = col + '8c'; x.fill(path2(d)); x.strokeStyle = '#fff'; x.stroke(path2(d)); x.restore(); });
     x.strokeStyle = col; x.lineWidth = 1.6; tracciaPath(x, I.filo, 260, (t - .55) / .9);
+  } else if (m === 'fisica') {               // termometro che sale e onde di calore
+    x.lineWidth = 3.5; x.strokeStyle = '#fff'; rett(x, 52, 14, 16, 62, 8); x.stroke(); x.beginPath(); x.arc(60, 86, 16, 0, 7); x.stroke();
+    const k = easeOut((t - .1) / 1.2); x.fillStyle = col; x.beginPath(); x.arc(60, 86, 11, 0, 7); x.fill(); if (k > 0) { rett(x, 57, 84 - 52 * k, 6, 52 * k, 3); x.fill(); }
+    x.strokeStyle = '#fdba74';
+    [[24, 98], [96, 98], [36, 104], [84, 104]].forEach(([cx, y0], i) => { if (t < .25 * i) return; const ph = ((t - .25 * i) % 1.1) / 1.1;
+      x.globalAlpha = Math.sin(Math.PI * ph); x.beginPath();
+      for (let s = 0; s <= 20; s++) x.lineTo(cx + 5 * Math.sin(s / 20 * 6.28 + ph * 6), y0 - 40 * s / 20 - 10 * ph);
+      x.stroke(); });
+    x.globalAlpha = 1;
   } else {
+    if (!I) return;
     x.strokeStyle = 'rgba(255,255,255,.5)'; x.lineWidth = 1.6; tracciaPath(x, I.rete, 300, t / .8);
     const s = .85 + .3 * (.5 - .5 * Math.cos(t * Math.PI));
     I.nodi.forEach(([cx, cy, r]) => { x.beginPath(); x.arc(cx, cy, r * s, 0, 7); x.fillStyle = col; x.fill(); x.strokeStyle = '#fff'; x.lineWidth = 2.4; x.stroke(); });

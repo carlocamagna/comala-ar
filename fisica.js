@@ -233,7 +233,7 @@ export function aggiorna(dt, forza) {
   if (emis) {
     const u = emis.mat.uniforms; u.uT.value = tempo; u.uSegno.value = segno; dens.forEach((d, i) => u.uDens.value[i] = d);
     u.uCol.value.set(segno > 0 ? '#ff9a3d' : '#ff5a4a'); u.uCol2.value.set(segno > 0 ? '#ffe9b0' : '#ffc2a8');
-    const cam = C.occhio(); u.uScala.value = cam.projectionMatrix.elements[5] * (C.altezza() / 2) * 2.1;
+    const cam = C.occhio(); u.uScala.value = cam.projectionMatrix.elements[5] * (C.altezza() / 2) * 2.1 * Math.min(1, cam.aspect * 1.4);
   }
 }
 export function cambia() { ricalcola = true; quandoCambia?.(); }
