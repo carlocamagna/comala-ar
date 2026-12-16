@@ -63,8 +63,8 @@ export async function prepara() {
     const m = new T.MeshLambertMaterial({ side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); mats[c] = m; colAtt[c] = new T.Color(NEUTRO); colObb[c] = new T.Color(NEUTRO);
   }
   const forma = C.fascioDaImpronta(C.S.caserma.impronta);
-  oggetto.v = C.sollevabile('fisica', g, C.S.caserma.perno, { forma, alza: 50, scala: 1.6 });
-  G.add(oggetto.v.radice);
+  oggetto.v = C.sollevabile('fisica', g, C.S.caserma.perno, { forma, alza: 50, scala: 1.6, maniglia: true });
+  G.add(oggetto.v.radice); oggetto.v.senzaFascio = true;     // niente fascio luminoso: confonde la facciata
   creaFacciata(g);
   oggetto.v.fLoc = zona.centro.clone(); oggetto.v.rLoc = 30;      // la vista si centra sulla facciata dell'area 2
   imposta(true);
@@ -116,8 +116,9 @@ function creaFacciata(g) {
 }
 function creaEmettitori(g, ok, n3) {
   const tri = {}, A = {}; for (const c of CLASSI_EM) { tri[c] = []; A[c] = 0; }
-  for (const t of ok) if (tri[t.c]) { tri[t.c].push(t); A[t.c] += t.ar; }
-  const tot = Object.values(A).reduce((x, y) => x + y, 0), budget = C.visore() ? 2400 : 5000, rho = Math.min(C.visore() ? 6 : 12, budget / Math.max(1, tot));
+  // sbuffi solo da vetri e porte (dove si perde di più per m²): il muro si legge con gli infrarossi
+  for (const t of ok) if (tri[t.c] && /vetro|porta/.test(t.c)) { tri[t.c].push(t); A[t.c] += t.ar; }
+  const tot = Object.values(A).reduce((x, y) => x + y, 0), budget = C.visore() ? 300 : 520, rho = Math.min(20, budget / Math.max(1, tot));
   const pos = [], dir = [], fase = [], sog = [], cl = [], dim = [];
   CLASSI_EM.forEach((c, ci) => {
     const L = tri[c]; if (!L.length) return;
@@ -150,14 +151,14 @@ function creaEmettitori(g, ok, n3) {
         float d = uDens[int(aCl + .5)];
         float on = step(aSoglia, d);
         float ph = fract(uT * uVel * (.7 + .6 * aDim) + aFase);
-        float dist = ph * 5.0;
+        float dist = ph * 2.2;
         vec3 p = position + aDir * uSegno * dist;
-        p.y += ph * ph * (uSegno > 0. ? 2.6 : -0.4);
-        p.x += sin(uT * 1.3 + aFase * 40.) * .35 * ph; p.z += cos(uT * 1.1 + aFase * 30.) * .35 * ph;
+        p.y += ph * ph * (uSegno > 0. ? 1.1 : -0.2);
+        p.x += sin(uT * 1.3 + aFase * 40.) * .15 * ph; p.z += cos(uT * 1.1 + aFase * 30.) * .15 * ph;
         vec4 mv = modelViewMatrix * vec4(p, 1.);
         float forma = sin(3.14159 * ph);
-        vA = on * forma * (.45 + .55 * d); vPh = ph;
-        gl_PointSize = on * uScala * (.7 + 1.9 * ph) * (.7 + .6 * aDim) / max(.1, -mv.z);
+        vA = on * forma * (.25 + .35 * d); vPh = ph;
+        gl_PointSize = on * uScala * (.6 + 1.0 * ph) * (.7 + .6 * aDim) / max(.1, -mv.z);
         gl_Position = on > .5 ? projectionMatrix * mv : vec4(2., 2., 2., 1.);
       }`,
     fragmentShader: `uniform vec3 uCol, uCol2; varying float vA, vPh;
@@ -233,9 +234,15 @@ export function aggiorna(dt, forza) {
   if (emis) {
     const u = emis.mat.uniforms; u.uT.value = tempo; u.uSegno.value = segno; dens.forEach((d, i) => u.uDens.value[i] = d);
     u.uCol.value.set(segno > 0 ? '#ff9a3d' : '#ff5a4a'); u.uCol2.value.set(segno > 0 ? '#ffe9b0' : '#ffc2a8');
-    const cam = C.occhio(); u.uScala.value = cam.projectionMatrix.elements[5] * (C.altezza() / 2) * 2.1 * Math.min(1, cam.aspect * 1.4);
+    const cam = C.occhio(); pts.getWorldScale(_ws ??= new T.Vector3());      // dimensione in unità del modello: nel visore il mondo è in metri
+    u.uScala.value = cam.projectionMatrix.elements[5] * (C.altezza() / 2) * .8 * Math.min(1, cam.aspect * 1.4) * _ws.x;
   }
 }
+export function interventi(v) {           // un solo interruttore: vetri basso-emissivi + cappotto 4 cm (ipotesi)
+  if (v === undefined) return stato.vetri === 2 && stato.cappotto;
+  stato.vetri = v ? 2 : 0; stato.cappotto = !!v; stato.persiane = false; cambia();
+}
+let _ws = null;
 export function cambia() { ricalcola = true; quandoCambia?.(); }
 export function etichetta() {
   const d = Math.floor(stato.giorno), h = Math.floor(stato.ora) % 24;

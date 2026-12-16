@@ -295,6 +295,7 @@ function bersagli() {
   if (st.modo === 'plastico' && A.st.materia === 'geomatica' && nuv) A.parti.geomatica.children.forEach(o => o.userData.tocca && b.push(o));
   if (st.modo === 'plastico' && A.st.materia === 'informatica' && A.INF) A.INF.visibili().forEach(o => b.push(o.pivot));
   if (st.modo === 'plastico' && A.st.materia === 'fisica' && A.FIS?.oggetto.v) b.push(A.FIS.oggetto.v.pivot);
+  if (st.modo === 'plastico') [cas, nuv, A.FIS?.oggetto.v].forEach(o => o?.man?.visible && b.push(o.man));
   if (st.kpi && kpiMesh?.visible && !cas?.su) b.push(kpiMesh);
   if (st.modo === 'vera') b.push(A.plastico, A.mondo.getObjectByName('strade'));
   return b;
@@ -363,6 +364,9 @@ function seleziona(g, giu) {
     st.menuFisso = true; g.presa = { tipo: 'sposta', d: h.distance }; disegnaMenu(); return; }
   if (ob === menu.mesh || ob === guida.mesh || ob === scheda.mesh) { premiPannello(ob, h.uv, g); return; }
   if (ob === kpiMesh) { mostraScheda(h); return; }
+  const man = ob.userData.maniglia;                 // sfera al centro: pizzicata e alzata la mano, l'oggetto sale in verticale
+  if (man?.su) { g.presa = { tipo: 'alza', o: man, y0: new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).y, a0: man.alza,
+    k: 1 / man.radice.getWorldScale(new T.Vector3()).y }; vibra(); return; }
   const cas = A.cas;
   if (A.st.materia === 'modellazione' && cas && risale(ob, cas.pivot)) {
     if (!cas.su) { A.solleva(cas); vibra(); disegnaMenu(); return; }
@@ -409,6 +413,10 @@ function passoIngressi() {
     const g = prese[0], p = g.presa; p.d0 = null;
     const dx = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).sub(p.p0).dot(p.destra);
     p.o.rot = p.rot0 + dx / .3 * Math.PI;
+  }
+  for (const g of ingressi) if (g.presa?.tipo === 'alza') {
+    const p = g.presa, y = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).y;
+    p.o.alza = THREEclamp(p.a0 + (y - p.y0) * p.k, p.o.alza0 * .3, 1000);
   }
   for (const g of ingressi) if (g.presa?.tipo === 'sposta') {          // menu trascinato col raggio: resta dove lo lasci
     g.ctrl.updateMatrixWorld();
@@ -688,32 +696,28 @@ function disegnaFisica(P, y) {
   const F = A.FIS, x = P.ctx;
   if (!F?.stato.pronta) return testoA(P, 'Fisica Tecnica: caricamento dei dati…', 28, y + 6, 580, 19) + 18;
   const s = F.stato, o = F.oggetto.v, su = o?.su && !o.ricompatta;
-  bottone(P, 'ft-inv', 'Inverno', 24, y, 196, 46, { on: s.stagione === 'inverno', piccolo: true });
-  bottone(P, 'ft-est', 'Estate', 232, y, 196, 46, { on: s.stagione === 'estate', piccolo: true });
-  bottone(P, 'solleva', su ? 'Rimetti' : 'Solleva', 440, y, 176, 46, { on: su, piccolo: true });
-  y += 60; testo(P, 'Vetri', 28, y + 4, 17, '#9aa7b4'); y += 18;
-  ['Come sono', 'Vetrocamera', 'Basso-emissivi'].forEach((t, i) => bottone(P, 'ft-v' + i, t, 24 + i * 200, y, 192, 44, { on: s.vetri === i, piccolo: true }));
-  y += 56; testo(P, 'Persiane e cappotto (ipotesi)', 28, y + 4, 17, '#9aa7b4'); y += 18;
-  bottone(P, 'ft-pers', s.persiane ? 'Persiane chiuse' : 'Persiane aperte', 24, y, 192, 44, { on: s.persiane, piccolo: true });
-  bottone(P, 'ft-capp', s.cappotto ? 'Cappotto 4 cm: sì' : 'Cappotto: no', 232, y, 192, 44, { on: s.cappotto, piccolo: true });
-  y += 56; testo(P, 'Livelli', 28, y + 4, 17, '#9aa7b4'); y += 18;
-  bottone(P, 'ft-ir', 'Infrarossi', 24, y, 192, 44, { on: s.ir, piccolo: true });
-  bottone(P, 'ft-flu', 'Flussi di calore', 232, y, 192, 44, { on: s.flussi, piccolo: true });
-  y += 56;
-  cursore(P, 'ft-ora', F.etichetta(), s.ora / 24, 40, y, 560); y += 66;
-  bottone(P, 'ft-gm', '‹ giorno', 24, y, 150, 44, { piccolo: true });
-  bottone(P, 'ft-play', s.play ? '❚❚  Ferma' : '▶  Avvia', 190, y, 260, 44, { on: s.play, piccolo: true });
-  bottone(P, 'ft-gp', 'giorno ›', 466, y, 150, 44, { piccolo: true });
-  y += 56;
+  bottone(P, 'ft-inv', 'Inverno', 24, y, 196, 50, { on: s.stagione === 'inverno' });
+  bottone(P, 'ft-est', 'Estate', 232, y, 196, 50, { on: s.stagione === 'estate' });
+  bottone(P, 'solleva', su ? 'Rimetti' : 'Solleva', 440, y, 176, 50, { on: su });
+  y += 64;
+  bottone(P, 'ft-oggi', 'Com’è oggi', 24, y, 196, 50, { on: !F.interventi() });
+  bottone(P, 'ft-int', 'Con interventi', 232, y, 196, 50, { on: F.interventi() });
+  bottone(P, 'ft-ir', 'Infrarossi', 440, y, 176, 50, { on: s.ir });
+  y += 66;
+  cursore(P, 'ft-ora', F.etichetta(), s.ora / 24, 40, y, 420);
+  bottone(P, 'ft-play', s.play ? '❚❚' : '▶', 496, y - 6, 120, 50, { on: s.play });
+  y += 66;
   // legenda: scala delle temperature della superficie
+  if (s.ir) {
   const [lo, hi] = F.intervallo(), gr = x.createLinearGradient(28, 0, 612, 0);
   for (let i = 0; i <= 10; i++) { const c = new T.Color(); F.irColore(i / 10, c); gr.addColorStop(i / 10, '#' + c.getHexString()); }
   x.fillStyle = gr; rett(x, 28, y, 584, 12, 6); x.fill();
   testo(P, lo + ' °C', 28, y + 30, 14, '#9aa7b4'); testo(P, hi + ' °C', 612, y + 30, 14, '#9aa7b4', 400, 'right');
   testo(P, 'temperatura della superficie esterna, calcolata', 320, y + 30, 14, '#9aa7b4', 400, 'center'); y += 44;
+  }
   if (s.ultimo) y = testoA(P, s.ultimo, 28, y, 584, 15, '#f2f5f8') + 8;
   else y = testoA(P, 'Puntaci un elemento della caserma: tipo, U, flusso e fonte.', 28, y, 584, 15, '#8593a0') + 8;
-  return testoA(P, 'Calcolo stazionario, senza infiltrazioni, sole e ponti termici (dati in arrivo). Fonte: relazione E01–E03, anno tipo CTI.', 28, y, 584, 13, '#7d8995') + 10;
+  return testoA(P, 'Solo la facciata dell’area 2. Con interventi: vetri basso-emissivi e cappotto 4 cm (ipotesi). Calcolo stazionario, senza sole e ponti termici. Fonte: relazione E01–E03, anno tipo CTI.', 28, y, 584, 13, '#7d8995') + 10;
 }
 function rigaSollevato(P, y, cosa) {             // come sul telefono: isola l'oggetto, giralo (anche col gesto)
   bottone(P, 'isola', st.isola ? 'Mostra il plastico' : 'Isola ' + cosa, 24, y, 288, 50, { on: !!st.isola });
@@ -765,6 +769,7 @@ function premiPannello(mesh, uv, g, poke = false) {
     else if (k === 'pers') { s.persiane = !s.persiane; F.cambia(); }
     else if (k === 'capp') { s.cappotto = !s.cappotto; F.cambia(); }
     else if (k === 'ir') { s.ir = !s.ir; F.cambia(); }
+    else if (k === 'oggi' || k === 'int') F.interventi(k === 'int');
     else if (k === 'flu') { s.flussi = !s.flussi; F.cambia(); }
     else if (k === 'play') F.suona();
     else if (k === 'gm' || k === 'gp') { s.giorno = (s.giorno + (k === 'gp' ? 1 : 364)) % 365; F.cambia(); }

@@ -522,7 +522,40 @@ function sollevabile(nome, contenuto, centro, opz) {
   const fascio = new THREE.Mesh(opz.forma, matFascio); fascio.visible = false;
   radice.add(pivot, fascio);
   const o = { nome, radice, pivot, contenuto, fascio, k: 0, su: false, rot: 0, zoom: 1, ...opz };
+  o.alza0 = o.alza;
+  if (opz.maniglia) creaManiglia(o);
   sollevabili.push(o); return o;
+}
+// maniglia al centro di rotazione (punto medio orizzontale): trascinata su o giù alza l'oggetto in verticale,
+// senza spostarlo in pianta (la proiezione sul plastico resta la stessa) — per portarlo all'altezza degli occhi
+function creaManiglia(o) {
+  o.radice.updateMatrixWorld(true);
+  const b = new THREE.Box3().setFromObject(o.contenuto).applyMatrix4(o.pivot.matrixWorld.clone().invert());
+  const m = new THREE.Group(); m.position.set(0, (isFinite(b.max.y) ? b.max.y : 20) + 7, 0); m.visible = false;
+  const sopra = { depthTest: false, depthWrite: false, transparent: true };
+  const pezzi = [
+    new THREE.Mesh(new THREE.SphereGeometry(3.2, 20, 14), new THREE.MeshBasicMaterial({ color: 0xffffff, ...sopra })),
+    new THREE.Mesh(new THREE.TorusGeometry(4.6, .55, 8, 32), new THREE.MeshBasicMaterial({ color: 0x67e8f9, opacity: .9, ...sopra })),
+    new THREE.Mesh(new THREE.ConeGeometry(2, 3.2, 16), new THREE.MeshBasicMaterial({ color: 0x67e8f9, ...sopra })),
+    new THREE.Mesh(new THREE.ConeGeometry(2, 3.2, 16), new THREE.MeshBasicMaterial({ color: 0x67e8f9, ...sopra })),
+    new THREE.Mesh(new THREE.SphereGeometry(9, 12, 8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, colorWrite: false }))];
+  pezzi[2].position.y = 7.2; pezzi[3].position.y = -7.2; pezzi[3].rotation.x = Math.PI;
+  pezzi.forEach(p => { p.renderOrder = 999; p.userData.maniglia = o; m.add(p); });
+  o.pivot.add(m); o.man = m;
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(new Array(6).fill(0), 3));
+  o.filo = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: 0x67e8f9, transparent: true, opacity: .55, depthWrite: false }));
+  o.filo.frustumCulled = false; o.filo.visible = false; o.radice.add(o.filo);
+}
+const _mw = new THREE.Vector3(), _mc = new THREE.Vector3(), _ms = new THREE.Vector3();
+function passoManiglia(o) {
+  if (!o.man) return;
+  const v = o.su && o.k > .6 && !o.ricompatta && !isola.attivo; o.man.visible = o.filo.visible = v;
+  if (!v) return;
+  const sc = o.pivot.scale.x || 1, t = performance.now() / 1000;
+  o.man.scale.setScalar((gesto.alza?.o === o ? 1.25 : 1 + .07 * Math.sin(t * 3)) / sc);
+  o.man.children[1].rotation.set(Math.PI / 2, 0, t * .8);
+  o.man.getWorldPosition(_mw); o.radice.worldToLocal(_mw);
+  const p = o.filo.geometry.attributes.position; p.setXYZ(0, _mw.x, 0, _mw.z); p.setXYZ(1, _mw.x, _mw.y, _mw.z); p.needsUpdate = true;
 }
 function fascioDaImpronta(anelli) {          // prisma alto 1 sull'impronta (coordinate del modello)
   const forme = anelli.map(r => new THREE.Shape(r.map(([x, y]) => new THREE.Vector2(x, y))));
@@ -557,7 +590,7 @@ function creaCaserma(gltf) {
   // centro di rotazione: punto medio orizzontale della caserma (riquadro del modello in pianta)
   const bb = new THREE.Box3().setFromObject(g);
   S.caserma.perno = bb.isEmpty() ? S.caserma.centro : [(bb.min.x + bb.max.x) / 2, -(bb.min.z + bb.max.z) / 2];
-  cas = sollevabile('caserma', g, S.caserma.perno, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.15 });
+  cas = sollevabile('caserma', g, S.caserma.perno, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.15, maniglia: true });
   return cas.radice;
 }
 function bordiVisibili(on) { strati.forEach(s => s && s.children.forEach(m => m.userData.bordi.visible = on)); }
@@ -601,7 +634,7 @@ async function caricaNuvole() {
     casG.traverse(o => { if (o.isLineSegments) o.visible = false; else if (o.isMesh) o.material = matNeutro; });
     casG.position.set(0, 0, 0); casG.children.forEach(s => s.position.y = 0);
     const gruppo = new THREE.Group(); gruppo.add(casG, fac);
-    nuvF = sollevabile('facciata', gruppo, S.caserma.perno || S.caserma.centro, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.4 });
+    nuvF = sollevabile('facciata', gruppo, S.caserma.perno || S.caserma.centro, { forma: fascioDaImpronta(S.caserma.impronta), alza: 55, scala: 1.4, maniglia: true });
     nuvF.punti = fac; gruppo.visible = false;
     // bersaglio invisibile per il tocco: tutta l'impronta della caserma
     const [x0, y0, x1, y1] = S.caserma.bounds;
@@ -718,7 +751,7 @@ function impostaMateria(m) {
     caricaFisica().then(F => { if (st.materia !== 'fisica') return;
       chipFisica(); chipAzione(); aggiornaFisica(); legendaFisica();
       if (!F.oggetto.v.su) solleva(F.oggetto.v);
-      inqF = { t: 0, da: null }; renderer.domElement.addEventListener('pointerdown', () => { inqF = null; }, { once: true }); });
+      if (renderer && !(typeof eVisore !== 'undefined' && eVisore)) { inqF = { t: 0, da: null }; renderer.domElement.addEventListener('pointerdown', () => { inqF = null; }, { once: true }); } });
   }
   if (m === 'geomatica') {
     caricaNuvole().then(() => { if (st.materia !== 'geomatica') return; chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v); chipAzione(); });
@@ -732,12 +765,10 @@ function chipFisica() {
   const op = $('#opzioni'), F = FIS, S_ = F.stato;
   const nuovo = (k, fn, testo) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.dataset.k = k;
     b.onclick = () => { fn(); aggiornaFisica(); }; b.textContent = testo(); op.append(b); b.testo = testo; };
-  nuovo('f-stag', () => { F.vaiStagione(S_.stagione === 'inverno' ? 'estate' : 'inverno'); legendaFisica(); }, () => 'Stagione: ' + S_.stagione);
-  nuovo('f-vetri', () => { S_.vetri = (S_.vetri + 1) % 3; F.cambia(); }, () => NOMI_VETRI[S_.vetri]);
-  nuovo('f-pers', () => { S_.persiane = !S_.persiane; F.cambia(); }, () => 'Persiane: ' + (S_.persiane ? 'chiuse' : 'aperte'));
-  nuovo('f-capp', () => { S_.cappotto = !S_.cappotto; F.cambia(); }, () => S_.cappotto ? 'Cappotto 4 cm (ipotesi): sì' : 'Cappotto (ipotesi): no');
-  nuovo('f-ir', () => { S_.ir = !S_.ir; F.cambia(); }, () => 'Infrarossi: ' + (S_.ir ? 'sì' : 'no'));
-  nuovo('f-flu', () => { S_.flussi = !S_.flussi; F.cambia(); }, () => 'Flussi di calore: ' + (S_.flussi ? 'sì' : 'no'));
+  // menu leggero (scelta dell'utente, 16/12): stagione, interventi sì/no, infrarossi
+  nuovo('f-stag', () => { F.vaiStagione(S_.stagione === 'inverno' ? 'estate' : 'inverno'); }, () => S_.stagione === 'inverno' ? 'Inverno' : 'Estate');
+  nuovo('f-int', () => { F.interventi(!F.interventi()); }, () => F.interventi() ? 'Con interventi' : 'Com’è oggi');
+  nuovo('f-ir', () => { S_.ir = !S_.ir; F.cambia(); }, () => S_.ir ? 'Infrarossi accesi' : 'Infrarossi spenti');
 }
 function barraFisica(on) {
   let b = $('#ftempo');
@@ -745,13 +776,10 @@ function barraFisica(on) {
     b = document.createElement('div'); b.id = 'ftempo';
     b.innerHTML = `<button class="play" aria-label="Avvia o ferma">▶</button>
       <div class="info"><b></b><span>anno tipo CTI · Torino</span></div>
-      <div class="traccia"><canvas></canvas><input type="range" min="0" max="23.75" step=".25" aria-label="Ora del giorno"></div>
-      <button class="gg gm" aria-label="Giorno prima">‹</button><button class="gg gp" aria-label="Giorno dopo">›</button>`;
+      <div class="traccia"><canvas></canvas><input type="range" min="0" max="23.75" step=".25" aria-label="Ora del giorno"></div>`;
     document.body.append(b);
     b.querySelector('.play').onclick = () => { if (FIS) { FIS.suona(); aggiornaFisica(); } };
     b.querySelector('input').oninput = e => { if (FIS) { FIS.stato.ora = +e.target.value; FIS.cambia(); } };
-    b.querySelector('.gm').onclick = () => { if (FIS) { FIS.stato.giorno = (FIS.stato.giorno + 364) % 365; FIS.cambia(); } };
-    b.querySelector('.gp').onclick = () => { if (FIS) { FIS.stato.giorno = (FIS.stato.giorno + 1) % 365; FIS.cambia(); } };
   }
   if (b) b.hidden = !on || st.modo === 'visore' || (typeof eVisore !== 'undefined' && eVisore);
 }
@@ -796,7 +824,7 @@ function legendaFisica() {
     <p><span>${lo} °C</span><span>${(lo + hi) / 2} °C</span><span>${hi} °C</span></p>
     <small>Calcolata: θse = θe + U·(θi − θe)·Rse · grigio = non calcolato · senza infiltrazioni, sole e ponti termici (dati in arrivo) · fonte: relazione E01–E03, anno tipo CTI di Torino</small>`
     : `<b>Dispersioni di calore · facciata dell’area 2 (41,9 m)</b>
-    <small>Più sbuffi = più watt per m² (U·ΔT, la densità smette di crescere oltre 100 W/m²): escono d’inverno, entrano d’estate. Calcolo stazionario, senza infiltrazioni, sole e ponti termici (dati in arrivo) · fonte: relazione E01–E03, anno tipo CTI di Torino</small>`;
+    <small>Più sbuffi = più watt persi per m² (U·ΔT). Calcolo stazionario, senza sole e ponti termici · fonte: relazione E01–E03, anno tipo CTI</small>`;
 }
 // ------------------------------------------------------------------ Informatica: barra del tempo e sollevamento
 // barra in basso: ▶/❚❚, giorno e ora, cursore su tutto ottobre (con l'andamento delle presenze dei tre edifici
@@ -1012,7 +1040,7 @@ function solleva(o) { if (o === cas && KPI.k) mostraKpi(null);   // con i KPI la
   $('#ruota').value = 0; $('#zoom').value = 1; o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0;
   // pannello piccolo in basso a sinistra, solo per l'esploso della caserma (per rimetterla c'è il pulsante a destra)
   if (o === cas) bordiVisibili(true); $('#pannello').hidden = o !== cas; $('#riga-esploso').hidden = o !== cas; aggiornaAzione();
-  $('#stato span').textContent = INF && st.materia === 'informatica' ? INF.nomeDi(o) + ' · tocca «Rimetti» per riabbassarlo' : 'Resta ferma: girale intorno e avvicinati'; }
+  $('#stato span').textContent = INF && st.materia === 'informatica' ? INF.nomeDi(o) + ' · tocca «Rimetti» per riabbassarlo' : 'Resta ferma: girale intorno · trascina la sfera al centro per alzarla'; }
 function abbassa(o) {
   $('#pannello').hidden = true;
   // caserma esplosa: prima i piani si ricompattano (1,2 s), poi scende sul plastico
@@ -1067,7 +1095,7 @@ function animaSollevabili(dt) {
     if (_dx.lengthSq() < 1e-6) _dx.set(1, 0, 0); _dx.normalize();
     o.pivot.quaternion.setFromAxisAngle(_dx, (o.tilt || 0) * e).multiply(_qy.setFromAxisAngle(_y, o.rot * e));
     o.fascio.scale.set(1, Math.max(.001, e * o.alza), 1);
-    o.fascio.visible = o.k > 0;
+    o.fascio.visible = o.k > 0 && !o.senzaFascio;
     if (o.su || o.k > 0) holoU.a.value = e;
     if (o === cas) {
       matBordi.opacity = .35 * e;
@@ -1075,7 +1103,8 @@ function animaSollevabili(dt) {
       if (o.k === 0 && !o.su) bordiVisibili(false);
     }
     if (o === nuvF) { o.contenuto.visible = o.k > 0; o.punti.material.size = o.punti.userData.dim * (1 + e * .4) * kPunti(); }
-    if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0; }
+    passoManiglia(o);
+    if (o.k === 0 && !o.su) { o.rot = 0; o.zoom = 1; o.tilt = 0; o.vel = 0; o.alza = o.alza0; }
   }
   // modello virtuale: con un oggetto sollevato la vista gira attorno al SUO centro (per la nuvola: il centro della
   // facciata dell'area 2), non al centro del plastico; lo zoom non sposta più il centro (zoomToCursor spento)
@@ -1141,7 +1170,7 @@ function toccaOggetto(o, x, y) {         // il dito prende l'oggetto se lo tocca
   }
   return false;
 }
-const gesto = { oggetto: false, ang: 0, dist: 0 };
+const gesto = { oggetto: false, ang: 0, dist: 0, alza: null };
 const angDita = () => { const [a, b] = [...dita.values()]; return Math.atan2(b.y - a.y, b.x - a.x); };
 const distDita = () => { const [a, b] = [...dita.values()]; return Math.hypot(b.x - a.x, b.y - a.y); };
 function aggiornaCursori(o) {
@@ -1158,12 +1187,22 @@ function eventi(el) {
       gesto.oggetto = false;
       if (o) o.vel = 0;
     }
+    if (dita.size === 1 && o?.man?.visible) {          // dito sulla maniglia: alza o abbassa in verticale
+      const r = renderer.domElement.getBoundingClientRect();
+      ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+      if (ray.intersectObject(o.man, true).length) {
+        o.man.getWorldPosition(_mw); const dist = _mw.distanceTo(camera.getWorldPosition(_mc));
+        const k = 2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / r.height / o.radice.getWorldScale(_ms).y;
+        gesto.alza = { o, y: e.clientY, a0: o.alza, k }; partenza = null; if (controls) controls.enabled = false;
+      }
+    }
     if (dita.size === 2 && gesto.oggetto) { gesto.ang = angDita(); gesto.dist = distDita(); }
     if (gesto.oggetto && controls) controls.enabled = false;
   });
   el.addEventListener('pointermove', e => {
     if (!dita.has(e.pointerId)) return;
     const prec = dita.get(e.pointerId); dita.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (gesto.alza) { const g = gesto.alza; g.o.alza = THREE.MathUtils.clamp(g.a0 + (g.y - e.clientY) * g.k, g.o.alza0 * .3, 1000); return; }
     const o = attivo(); if (!o || !gesto.oggetto) return;
     if (dita.size === 1) {
       const dx = e.clientX - prec.x, dy = e.clientY - prec.y, k = 6 / Math.max(innerWidth, 600);   // stesso gesto, stessa rotazione su ogni schermo
@@ -1182,7 +1221,7 @@ function eventi(el) {
     dita.delete(e.pointerId);
     if (partenza && dita.size === 0 && Math.hypot(e.clientX - partenza.x, e.clientY - partenza.y) < 10 && performance.now() - partenza.t < 450) suTocco(e.clientX, e.clientY);
     if (dita.size === 1 && gesto.oggetto) { const o = attivo(); if (o) o.vel = 0; }
-    if (dita.size === 0) { if (controls) controls.enabled = true; gesto.oggetto = false; }
+    if (dita.size === 0) { if (controls) controls.enabled = true; gesto.oggetto = false; gesto.alza = null; }
   };
   el.addEventListener('pointerup', fine); el.addEventListener('pointercancel', fine);
 }
