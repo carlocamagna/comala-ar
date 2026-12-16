@@ -7,7 +7,7 @@
 <title>COMALA in realtà aumentata</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
-<link rel="stylesheet" href="stile.css?v=20261215y">
+<link rel="stylesheet" href="stile.css?v=20261216a">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -34,6 +34,9 @@
     </button>
     <button class="card" data-materia="informatica" style="--c:#7c3aed">
       <b>Informatica</b><small>L'app del Lab 3. In arrivo</small>
+    </button>
+    <button class="card" data-materia="fisica" style="--c:#c2410c">
+      <b>Fisica Tecnica</b><small>La caserma vista come da una termocamera: trasmittanze e flussi di calore, dalle relazioni di esercitazione</small>
     </button>
   </div>
   <button id="avvia" class="primario">Avvia la realtà aumentata</button>
@@ -82,6 +85,7 @@
     <button data-materia="geomatica" style="--c:#0f766e">Geomatica</button>
     <button data-materia="modellazione" style="--c:#be185d">Modellazione</button>
     <button data-materia="informatica" style="--c:#7c3aed">Informatica</button>
+    <button data-materia="fisica" style="--c:#c2410c">Fisica</button>
   </nav>
 </div>
 
@@ -112,6 +116,6 @@
   window.addEventListener('unhandledrejection', function (e) { var r = e.reason || {}; mostra((r.message || String(r)) + (r.stack ? '\n' + String(r.stack).split('\n').slice(0, 3).join('\n') : '')); });
 })();
 </script>
-<script type="module" src="app.js?v=20261215y"></script>
+<script type="module" src="app.js?v=20261216a"></script>
 </body>
 </html>

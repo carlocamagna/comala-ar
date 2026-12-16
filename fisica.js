@@ -1,0 +1,268 @@
+// Fisica Tecnica (16/12/2026): la caserma letta come una termocamera, con i flussi di calore che escono (o entrano)
+// dalle superfici. Dati: dati/fisica.json (fisica_ar.py): trasmittanze della relazione E01-E03 e temperatura esterna
+// oraria dell'anno tipo CTI di Torino. Calcolo stazionario: q = U·(θi − θe) e θse = θe + U·(θi − θe)·Rse, senza
+// infiltrazioni, senza sole e senza ponti termici (ancora da avere).
+let C, G, D, T;                       // contesto, gruppo, dati, THREE
+export const stato = { pronta: false, stagione: 'inverno', vetri: 0, persiane: false, cappotto: false, ir: false, flussi: true,
+  giorno: 29, ora: 6, play: false, ultimo: '' };
+export const oggetto = { v: null };
+// la caserma sollevabile di questa materia
+const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+const GG = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+const INTERVALLI = { inverno: [-10, 2], estate: [20, 40] };
+const Q_RIF = 100;                    // W/m² oltre i quali la densità degli sbuffi smette di crescere (il vetro singolo d'inverno ne perde ~155)
+const CLASSI_EM = ['vetro_p1', 'vetro_pt', 'porta', 'parete', 'telaio'];
+const NEUTRO = 0x2b303b;
+const IR = [[0, '#000004'], [.14, '#1b0c41'], [.28, '#4a0c6b'], [.42, '#781c6d'], [.56, '#a52c60'], [.68, '#cf4446'], [.78, '#ed6925'],
+  [.88, '#fb9b06'], [.95, '#f7d13d'], [1, '#fcffa4']];
+export function irColore(t, out) {     // 0..1 → colore della termocamera
+  t = Math.min(1, Math.max(0, t));
+  for (let i = 1; i < IR.length; i++) if (t <= IR[i][0]) {
+    const a = IR[i - 1], b = IR[i]; return out.set(a[1]).lerp(new T.Color(b[1]), (t - a[0]) / (b[0] - a[0]));
+  }
+  return out.set(IR[IR.length - 1][1]);
+}
+export const gradienteCss = () => 'linear-gradient(90deg,' + IR.map(([p, c]) => `${c} ${p * 100}%`).join(',') + ')';
+const f1 = (x, n = 1) => x.toFixed(n).replace('.', ',');
+
+const cls = (mat, strato) => {
+  if (/Vetro/.test(mat)) return strato === 'Piano primo' ? 'vetro_p1' : 'vetro_pt';
+  if (/Telaio legno/.test(mat)) return 'telaio';
+  if (/Telaio porta|Anta porta/.test(mat)) return 'porta';
+  if (/Persiane/.test(mat)) return 'persiana';
+  if (/Intonaco di calce|Pietra grigia/.test(mat)) return 'parete';
+  if (/Coppi|Tavolato/.test(mat)) return 'copertura';
+  return 'neutro';
+};
+
+const mats = {}, colAtt = {}, colObb = {};        // un materiale per classe; colore attuale e di arrivo (si anima)
+let emis = null, pts = null, dens = new Array(5).fill(0), densObb = new Array(5).fill(0), segno = 1, segnoObb = 1;
+let orig = [], tempo = 0, accumulo = 0, ricalcola = true, quandoCambia = null;
+
+export function avvia(ctx) { C = ctx; T = ctx.THREE; G = ctx.gruppo; }
+export const quando = f => { quandoCambia = f; };
+export const dati = () => D;
+
+export async function prepara() {
+  D = await (await fetch(C.dato('fisica.json'))).json();
+  const i0 = D.te10.indexOf(Math.min(...D.te10)), i1 = D.te10.indexOf(Math.max(...D.te10));
+  D.iFreddo = i0; D.iCaldo = i1;
+  stato.giorno = Math.floor(i0 / 24); stato.ora = i0 % 24;
+  // copia della caserma (stessa geometria, materiali a infrarossi)
+  const sorg = C.casaSorgente(), g = sorg.clone(true), a = [], b = [];
+  sorg.traverse(o => o.isMesh && a.push(o)); g.traverse(o => o.isMesh && b.push(o));
+  const rimuovi = [];
+  g.traverse(o => { if (o.isLineSegments) rimuovi.push(o); });
+  rimuovi.forEach(o => o.parent.remove(o));
+  b.forEach((m, k) => {
+    const u = a[k].userData, c = cls(u.mat || '', u.strato);
+    m.userData = { cl: c, mat: u.mat, strato: u.strato }; orig.push([m, a[k].userData.arch, c]);
+  });
+  g.children.forEach(s => s.position.y = 0);
+  for (const c of ['parete', 'vetro_p1', 'vetro_pt', 'telaio', 'porta', 'copertura', 'persiana', 'neutro']) {
+    const m = new T.MeshLambertMaterial({ side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }); mats[c] = m; colAtt[c] = new T.Color(NEUTRO); colObb[c] = new T.Color(NEUTRO);
+  }
+  const forma = C.fascioDaImpronta(C.S.caserma.impronta);
+  oggetto.v = C.sollevabile('fisica', g, C.S.caserma.perno, { forma, alza: 50, scala: 1.6 });
+  G.add(oggetto.v.radice);
+  creaFacciata(g);
+  oggetto.v.fLoc = zona.centro.clone(); oggetto.v.rLoc = 30;      // la vista si centra sulla facciata dell'area 2
+  imposta(true);
+  stato.pronta = true; quandoCambia?.();
+}
+
+// ------------------------------------------------------------------ sbuffi di calore
+export const zona = { centro: null, n3: null };
+function creaFacciata(g) {
+  // la facciata dell'area 2 (S.facciata): 41,9 m in t, centrata a 21 m dall'origine. Coordinate del modello (x, y) → scena (x, quota, −y)
+  const F = C.S.facciata, n3 = new T.Vector3(F.n[0], 0, -F.n[1]), t3 = new T.Vector3(F.t[0], 0, -F.t[1]), o3 = new T.Vector3(F.p[0], 0, -F.p[1]);
+  const mezzo = 20.95;
+  const cen = o3.clone().addScaledVector(t3, 21); zona.n3 = n3; zona.t3 = t3; zona.o3 = o3;
+  const v = [new T.Vector3(), new T.Vector3(), new T.Vector3()], nn = new T.Vector3(), e1 = new T.Vector3(), e2 = new T.Vector3();
+  const lista = [];                      // triangoli della facciata: { c: classe, p: [9], a: area, d: distanza dal piano }
+  g.traverse(m => {
+    if (!m.isMesh) return; const p = m.geometry.attributes.position, c = m.userData.cl;
+    for (let i = 0; i < p.count; i += 3) {
+      for (let k = 0; k < 3; k++) v[k].fromBufferAttribute(p, i + k);
+      e1.subVectors(v[1], v[0]); e2.subVectors(v[2], v[0]); nn.crossVectors(e1, e2); const ar = nn.length() / 2; if (ar < 1e-4) continue; nn.normalize();
+      if (nn.dot(n3) < .6) continue;                                            // solo le facce che guardano fuori
+      const mx = (v[0].x + v[1].x + v[2].x) / 3 - o3.x, mz = (v[0].z + v[1].z + v[2].z) / 3 - o3.z;
+      const s = mx * t3.x + mz * t3.z, d = mx * n3.x + mz * n3.z;
+      if (Math.abs(s - 21) > mezzo || Math.abs(d) > 2.2) continue;
+      lista.push({ c, ar, d, y: (v[0].y + v[1].y + v[2].y) / 3, p: [v[0].x, v[0].y, v[0].z, v[1].x, v[1].y, v[1].z, v[2].x, v[2].y, v[2].z] });
+    }
+  });
+  // piano esterno del muro: la distanza più alta tra i triangoli di parete (94° percentile, per ignorare sporgenze)
+  const dm = lista.filter(t => t.c === 'parete').map(t => t.d).sort((x, y) => x - y), dOut = dm.length ? dm[Math.floor(dm.length * .94)] : 0;
+  const ok = lista.filter(t => t.c === 'parete' ? (t.d > dOut - .7 && t.d < dOut + .2) : t.d > dOut - .7 && t.d < dOut + 1.3);
+  D.aree = {}; for (const t of ok) D.aree[t.c] = (D.aree[t.c] || 0) + t.ar;
+  const ys = ok.map(t => t.y); const y0 = Math.min(...ys), y1 = Math.max(...ys);
+  zona.centro = cen.clone(); zona.centro.y = (y0 + y1) / 2; zona.y0 = y0; zona.y1 = y1; zona.dOut = dOut;
+  // 1) copia a infrarossi: solo i triangoli della facciata, appena fuori dalla superficie vera
+  const per = {}; for (const t of ok) (per[t.c] ??= []).push(t);
+  zona.ir = new T.Group(); zona.ir.name = 'infrarossi';
+  for (const c in per) {
+    const pos = []; for (const t of per[c]) for (let k = 0; k < 3; k++) pos.push(t.p[3 * k] + n3.x * .05, t.p[3 * k + 1], t.p[3 * k + 2] + n3.z * .05);
+    const ge = new T.BufferGeometry(); ge.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); ge.computeVertexNormals();
+    const m = new T.Mesh(ge, mats[c] || mats.neutro); m.userData = { cl: c }; zona.ir.add(m);
+  }
+  g.add(zona.ir);
+  // 2) cornice luminosa attorno alla facciata analizzata
+  const w = 2 * mezzo, h = y1 - y0 + 1.2;
+  zona.cornice = new T.LineSegments(new T.EdgesGeometry(new T.BoxGeometry(w, h, .1)), new T.LineBasicMaterial({ color: 0xfdba74, transparent: true, opacity: .9 }));
+  zona.cornice.position.copy(zona.centro).addScaledVector(n3, dOut + .2); zona.cornice.position.y = (y0 + y1) / 2;
+  zona.cornice.rotation.y = Math.atan2(t3.x, t3.z) - Math.PI / 2; g.add(zona.cornice);
+  creaEmettitori(g, ok, n3);
+}
+function creaEmettitori(g, ok, n3) {
+  const tri = {}, A = {}; for (const c of CLASSI_EM) { tri[c] = []; A[c] = 0; }
+  for (const t of ok) if (tri[t.c]) { tri[t.c].push(t); A[t.c] += t.ar; }
+  const tot = Object.values(A).reduce((x, y) => x + y, 0), budget = C.visore() ? 2400 : 5000, rho = Math.min(C.visore() ? 6 : 12, budget / Math.max(1, tot));
+  const pos = [], dir = [], fase = [], sog = [], cl = [], dim = [];
+  CLASSI_EM.forEach((c, ci) => {
+    const L = tri[c]; if (!L.length) return;
+    const cum = []; let s = 0; L.forEach(t => { s += t.ar; cum.push(s); });
+    const N = Math.round(A[c] * rho);
+    for (let k = 0; k < N; k++) {
+      const r = Math.random() * s; let lo = 0, hi = cum.length - 1;
+      while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < r) lo = mid + 1; else hi = mid; }
+      const t = L[lo].p; let u = Math.random(), v = Math.random(); if (u + v > 1) { u = 1 - u; v = 1 - v; }
+      pos.push(t[0] + (t[3] - t[0]) * u + (t[6] - t[0]) * v, t[1] + (t[4] - t[1]) * u + (t[7] - t[1]) * v, t[2] + (t[5] - t[2]) * u + (t[8] - t[2]) * v);
+      dir.push(n3.x, 0, n3.z); fase.push(Math.random()); sog.push(Math.random()); cl.push(ci); dim.push(Math.random());
+    }
+  });
+  const geo = new T.BufferGeometry();
+  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('aDir', new T.Float32BufferAttribute(dir, 3));
+  geo.setAttribute('aFase', new T.Float32BufferAttribute(fase, 1));
+  geo.setAttribute('aSoglia', new T.Float32BufferAttribute(sog, 1));
+  geo.setAttribute('aCl', new T.Float32BufferAttribute(cl, 1));
+  geo.setAttribute('aDim', new T.Float32BufferAttribute(dim, 1));
+  geo.boundingSphere = new T.Sphere(zona.centro.clone(), 120);
+  const mat = new T.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    uniforms: { uT: { value: 0 }, uScala: { value: 500 }, uSegno: { value: 1 }, uDens: { value: new Array(5).fill(0) }, uCol: { value: new T.Color('#ff9a3d') },
+      uCol2: { value: new T.Color('#ffe9b0') }, uVel: { value: .16 } },
+    vertexShader: `attribute vec3 aDir; attribute float aFase, aSoglia, aCl, aDim;
+      uniform float uT, uScala, uSegno, uVel; uniform float uDens[5];
+      varying float vA, vPh;
+      void main(){
+        float d = uDens[int(aCl + .5)];
+        float on = step(aSoglia, d);
+        float ph = fract(uT * uVel * (.7 + .6 * aDim) + aFase);
+        float dist = ph * 5.0;
+        vec3 p = position + aDir * uSegno * dist;
+        p.y += ph * ph * (uSegno > 0. ? 2.6 : -0.4);
+        p.x += sin(uT * 1.3 + aFase * 40.) * .35 * ph; p.z += cos(uT * 1.1 + aFase * 30.) * .35 * ph;
+        vec4 mv = modelViewMatrix * vec4(p, 1.);
+        float forma = sin(3.14159 * ph);
+        vA = on * forma * (.45 + .55 * d); vPh = ph;
+        gl_PointSize = on * uScala * (.7 + 1.9 * ph) * (.7 + .6 * aDim) / max(.1, -mv.z);
+        gl_Position = on > .5 ? projectionMatrix * mv : vec4(2., 2., 2., 1.);
+      }`,
+    fragmentShader: `uniform vec3 uCol, uCol2; varying float vA, vPh;
+      void main(){
+        float r = length(gl_PointCoord - .5) * 2.; if (r > 1.) discard;
+        float a = (1. - r) * (1. - r) * vA;
+        gl_FragColor = vec4(mix(uCol2, uCol, smoothstep(0., .8, vPh)), a);
+      }` });
+  pts = new T.Points(geo, mat); pts.frustumCulled = false; pts.renderOrder = 5; pts.name = 'sbuffi';
+  g.add(pts); emis = { geo, mat, A };
+}
+
+// ------------------------------------------------------------------ calcolo
+export const indice = () => stato.giorno * 24 + Math.round(stato.ora);
+export function teOra() {                // temperatura esterna interpolata tra le ore (animazione continua)
+  const i = stato.giorno * 24 + stato.ora, i0 = Math.floor(i), f = i - i0;
+  const a = D.te10[Math.min(8759, i0)] / 10, b = D.te10[Math.min(8759, i0 + 1)] / 10;
+  return a + (b - a) * f;
+}
+const tiOra = () => stato.stagione === 'inverno' ? D.ti.R : D.ti.C;
+const nomeS = () => ({ atto: 'atto', 0: 'atto', 1: 'S1', 2: 'S2' });
+export function uDi(c) {                 // trasmittanza in uso per la classe, secondo gli interventi scelti
+  const K = D.classi[c]; if (!K) return null;
+  let u = K.U.atto;
+  if (c === 'parete' && stato.cappotto) u = K.U.cap;
+  if ((c === 'vetro_p1' || c === 'vetro_pt') && stato.vetri) u = K.U[stato.vetri === 1 ? 'S1' : 'S2'];
+  if ((c === 'vetro_p1' || c === 'vetro_pt') && stato.persiane) u = 1 / (1 / u + D.persiane.dR);
+  return u;
+}
+export function qDi(c) { const u = uDi(c); return u == null ? 0 : u * (tiOra() - teOra()); }   // W/m², positivo = verso l'esterno
+export function thetaSe(c) {             // temperatura della superficie esterna
+  const te = teOra(), u = uDi(c);
+  if (c === 'persiana') return te;
+  if (u == null) return null;
+  return te + u * (tiOra() - te) * D.Rse;
+}
+function imposta(subito) {               // aggiorna colori e densità di arrivo; con «subito» senza animazione
+  if (!D) return;
+  const [lo, hi] = INTERVALLI[stato.stagione], c = new T.Color();
+  for (const k in mats) {
+    const th = k === 'neutro' ? null : thetaSe(k);
+    if (th == null) colObb[k].set(NEUTRO); else irColore((th - lo) / (hi - lo), colObb[k]);
+    if (subito) colAtt[k].copy(colObb[k]);
+  }
+  CLASSI_EM.forEach((k, i) => densObb[i] = Math.min(1, Math.abs(qDi(k)) / Q_RIF));
+  segnoObb = qDi('parete') >= 0 ? 1 : -1;
+  if (subito) { dens = densObb.slice(); segno = segnoObb; }
+  mostraMateriali();
+}
+function mostraMateriali() {              // con gli infrarossi spenti la copia resta invisibile ma toccabile
+  for (const c in mats) { mats[c].colorWrite = stato.ir; mats[c].depthWrite = stato.ir; }
+  if (zona.cornice) zona.cornice.visible = true;
+  if (pts) pts.visible = stato.flussi;
+}
+
+// ------------------------------------------------------------------ ogni fotogramma
+const _c = new Float32Array(5);
+export function aggiorna(dt, forza) {
+  if (!stato.pronta) return;
+  tempo += dt;
+  if (stato.play) {                        // un'ora ogni 0,45 s: la giornata scorre, i colori e gli sbuffi la seguono
+    accumulo += dt; stato.ora += dt / .45;
+    while (stato.ora >= 24) { stato.ora -= 24; stato.giorno = (stato.giorno + 1) % 365; }
+    quandoCambia?.(); ricalcola = true;
+  }
+  if (ricalcola || forza) { imposta(false); ricalcola = false; }
+  const k = 1 - Math.exp(-dt * 5);
+  for (const c in mats) { colAtt[c].lerp(colObb[c], k); mats[c].color.copy(colAtt[c]).multiplyScalar(.5); mats[c].emissive.copy(colAtt[c]).multiplyScalar(.62); }
+  // cambio di verso: prima gli sbuffi si spengono, poi ripartono nell'altra direzione
+  let target = densObb;
+  if (segno !== segnoObb) { target = densObb.map(() => 0); if (dens.every(d => d < .03)) segno = segnoObb; }
+  dens = dens.map((d, i) => d + (target[i] - d) * (1 - Math.exp(-dt * 3.2)));
+  if (emis) {
+    const u = emis.mat.uniforms; u.uT.value = tempo; u.uSegno.value = segno; dens.forEach((d, i) => u.uDens.value[i] = d);
+    u.uCol.value.set(segno > 0 ? '#ff9a3d' : '#ff5a4a'); u.uCol2.value.set(segno > 0 ? '#ffe9b0' : '#ffc2a8');
+    const cam = C.occhio(); u.uScala.value = cam.projectionMatrix.elements[5] * (C.altezza() / 2) * 2.1;
+  }
+}
+export function cambia() { ricalcola = true; quandoCambia?.(); }
+export function etichetta() {
+  const d = Math.floor(stato.giorno), h = Math.floor(stato.ora) % 24;
+  let m = 0, g = d; while (g >= GG[m]) { g -= GG[m]; m++; }
+  return `${g + 1} ${MESI[m]} · ${String(h).padStart(2, '0')}:00 · ${f1(teOra())} °C`;
+}
+export function vaiStagione(s) {
+  stato.stagione = s; stato.giorno = Math.floor((s === 'inverno' ? D.iFreddo : D.iCaldo) / 24); stato.ora = (s === 'inverno' ? D.iFreddo : D.iCaldo) % 24;
+  cambia();
+}
+export function intervallo() { return INTERVALLI[stato.stagione]; }
+export function suona(v) { stato.play = v ?? !stato.play; cambia(); }
+
+// ------------------------------------------------------------------ lettura di un elemento toccato
+export function leggi(mesh) {
+  const c = mesh.userData.cl, K = D.classi[c];
+  if (mesh.parent !== zona.ir) return 'Fuori dalla facciata dell’area 2: l’analisi termica riguarda solo il tratto in cornice (41,9 m)';
+  if (c === 'persiana') return 'Persiane in legno · sulla superficie esterna la temperatura è quella dell’aria · per il flusso si guardano le finestre, chiuse o aperte';
+  if (!K) return 'Elemento non calcolato (solai, interni, davanzali…): in grigio · nessun dato di trasmittanza nelle fonti';
+  const u = uDi(c), q = qDi(c), th = thetaSe(c), verso = q >= 0 ? 'verso l’esterno' : 'verso l’interno';
+  const nomi = { vetro_p1: 'Finestra del primo piano', vetro_pt: 'Finestra del piano terra' };
+  let t = `${nomi[c] || K.nome} · U ${f1(u, 2)} W/(m²K) · ${Math.abs(Math.round(q))} W/m² ${verso} · superficie ${f1(th)} °C`;
+  if ((c === 'vetro_p1' || c === 'vetro_pt') && stato.persiane) t += ' · persiane chiuse';
+  if (c === 'parete' && stato.cappotto) t += ' · cappotto 4 cm (ipotesi)';
+  const A = D.aree?.[c]; if (A) t += ` · ${Math.round(A)} m² nella facciata → ${f1(Math.abs(q) * A / 1000)} kW`;
+  return t + ' — fonte: ' + K.fonte;
+}
+export const visibili = () => oggetto.v ? [oggetto.v] : [];
+export function toccabili() { return visibili(); }
+export const nomeDi = () => 'Caserma · infrarossi';

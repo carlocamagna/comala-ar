@@ -15,7 +15,7 @@ const mondo = new THREE.Group();
 const parti = {};                               // gruppi per materia
 let plastico, occlusore, matBianco, renderer, scene, camera, controls, sole;
 const orologio = new THREE.Clock();
-let nFoto = 0, INF = null;                     // INF: modulo Informatica (informatica.js), caricato alla prima apertura
+let nFoto = 0, INF = null, FIS = null;                     // INF: modulo Informatica (informatica.js), caricato alla prima apertura
 async function caricaInformatica() {
   if (INF) return INF;
   const m = await import('./informatica.js' + (VER ? '?v=' + VER : ''));
@@ -24,6 +24,16 @@ async function caricaInformatica() {
     occhio: () => (renderer?.xr?.isPresenting ? renderer.xr.getCamera() : camera) });
   await m.prepara(); INF = m; window.__inf = m;
   m.quando(aggiornaTempo);
+  return m;
+}
+let FISprom = null;
+function caricaFisica() { return FISprom ??= caricaFisica_(); }
+async function caricaFisica_() {
+  const m = await import('./fisica.js' + (VER ? '?v=' + VER : ''));
+  m.avvia({ THREE, S, dato, gruppo: parti.fisica, sollevabile, fascioDaImpronta, visore: () => st.modo === 'visore',
+    casaSorgente: () => cas.contenuto, altezza: () => renderer.domElement.height || 800,
+    occhio: () => (renderer?.xr?.isPresenting ? renderer.xr.getCamera() : camera) });
+  await m.prepara(); FIS = m; window.__fis = m; m.quando(aggiornaFisica);
   return m;
 }
 const ease = t => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
@@ -100,7 +110,8 @@ function costruisci(ctx, cas, str) {
   parti.modellazione.add(creaAlberi(), creaTraffico(), creaDehors(), creaArredi(), creaCaserma(cas));
   parti.geomatica = new THREE.Group();
   parti.informatica = new THREE.Group();
-  mondo.add(parti.modellazione, parti.geomatica, parti.informatica);
+  parti.fisica = new THREE.Group();
+  mondo.add(parti.modellazione, parti.geomatica, parti.informatica, parti.fisica);
   impostaMateria(st.materia);
 }
 
@@ -535,7 +546,7 @@ function creaCaserma(gltf) {
       roughness: /Lamiera|Ferro/.test(mat) ? .45 : (/Vetro/.test(mat) ? .1 : .85), metalness: /Lamiera|Ferro/.test(mat) ? .5 : 0,
       transparent: !!(cr && cr.trasp), opacity: cr && cr.trasp ? 1 - cr.trasp / 100 * .6 : 1, flatShading: true,
       side: THREE.DoubleSide });
-    const m = new THREE.Mesh(geo, arch); m.userData = { arch, strato, i: +i };
+    const m = new THREE.Mesh(geo, arch); m.userData = { arch, strato, i: +i, mat };
     // spigoli solo su muri, coperture e solai: su persiane e grate sarebbero un groviglio di linee
     const conBordi = /Intonaco|Coppi|solai|Calcestruzzo/.test(mat);
     const bordi = new THREE.LineSegments(conBordi ? new THREE.EdgesGeometry(geo, 35) : new THREE.BufferGeometry(), matBordi); bordi.visible = false; m.add(bordi);
@@ -612,7 +623,7 @@ function dimPunti() {
 // ------------------------------------------------------------------ entrata animata di ogni materia
 // Modellazione: tutto cresce dal plastico. Geomatica: la nuvola compare con una passata da scanner.
 // Informatica: il pannello entra in dissolvenza.
-const entrata = { m: null, t: 1, durata: { modellazione: 1.6, geomatica: 2.6, informatica: .6 } };
+const entrata = { m: null, t: 1, durata: { modellazione: 1.6, geomatica: 2.6, informatica: .6, fisica: .8 } };
 const scanU = { lim: { value: 1e6 } };
 function scansione(mat) {                // i punti oltre la linea di scansione non si disegnano
   mat.onBeforeCompile = sh => {
@@ -690,7 +701,7 @@ function impostaMateria(m) {
   sollevabili.forEach(o => { if (o.su) abbassa(o); });
   $('#info').hidden = true;
   if (m !== 'informatica' && INF) INF.mostra(false);
-  barraTempo(m === 'informatica');
+  barraTempo(m === 'informatica'); barraFisica(m === 'fisica'); legendaFisica();
   const op = $('#opzioni'); op.innerHTML = '';
   const chip = (t, k, fn) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.textContent = t; b.dataset.k = k; b.classList.toggle('on', st[k]);
     b.onclick = () => { st[k] = !st[k]; b.classList.toggle('on', st[k]); fn(st[k]); }; op.append(b); };
@@ -703,11 +714,89 @@ function impostaMateria(m) {
       // menu essenziale (scelta dell'utente, 14/12): persone, colonnine e targhette sempre accese
       chipSolleva(); aggiornaTempo(); });
   }
+  if (m === 'fisica') {
+    caricaFisica().then(F => { if (st.materia !== 'fisica') return;
+      chipFisica(); chipAzione(); aggiornaFisica(); legendaFisica();
+      if (!F.oggetto.v.su) solleva(F.oggetto.v);
+      inqF = { t: 0, da: null }; renderer.domElement.addEventListener('pointerdown', () => { inqF = null; }, { once: true }); });
+  }
   if (m === 'geomatica') {
     caricaNuvole().then(() => { if (st.materia !== 'geomatica') return; chip('Nuvola aerea', 'aerea', v => parti.geomatica.getObjectByName('aerea').visible = v); chipAzione(); });
   }
   if (st.modo === 'ar') chipPlastico();
   suggerisci(); legendaKpi();
+}
+// ------------------------------------------------------------------ Fisica Tecnica: infrarossi, flussi di calore, barra del tempo (fisica.js)
+const NOMI_VETRI = ['Vetri: come sono', 'Vetri: vetrocamera', 'Vetri: basso-emissivi'];
+function chipFisica() {
+  const op = $('#opzioni'), F = FIS, S_ = F.stato;
+  const nuovo = (k, fn, testo) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.dataset.k = k;
+    b.onclick = () => { fn(); aggiornaFisica(); }; b.textContent = testo(); op.append(b); b.testo = testo; };
+  nuovo('f-stag', () => { F.vaiStagione(S_.stagione === 'inverno' ? 'estate' : 'inverno'); legendaFisica(); }, () => 'Stagione: ' + S_.stagione);
+  nuovo('f-vetri', () => { S_.vetri = (S_.vetri + 1) % 3; F.cambia(); }, () => NOMI_VETRI[S_.vetri]);
+  nuovo('f-pers', () => { S_.persiane = !S_.persiane; F.cambia(); }, () => 'Persiane: ' + (S_.persiane ? 'chiuse' : 'aperte'));
+  nuovo('f-capp', () => { S_.cappotto = !S_.cappotto; F.cambia(); }, () => S_.cappotto ? 'Cappotto 4 cm (ipotesi): sì' : 'Cappotto (ipotesi): no');
+  nuovo('f-ir', () => { S_.ir = !S_.ir; F.cambia(); }, () => 'Infrarossi: ' + (S_.ir ? 'sì' : 'no'));
+  nuovo('f-flu', () => { S_.flussi = !S_.flussi; F.cambia(); }, () => 'Flussi di calore: ' + (S_.flussi ? 'sì' : 'no'));
+}
+function barraFisica(on) {
+  let b = $('#ftempo');
+  if (!b && on) {
+    b = document.createElement('div'); b.id = 'ftempo';
+    b.innerHTML = `<button class="play" aria-label="Avvia o ferma">▶</button>
+      <div class="info"><b></b><span>anno tipo CTI · Torino</span></div>
+      <div class="traccia"><canvas></canvas><input type="range" min="0" max="23.75" step=".25" aria-label="Ora del giorno"></div>
+      <button class="gg gm" aria-label="Giorno prima">‹</button><button class="gg gp" aria-label="Giorno dopo">›</button>`;
+    document.body.append(b);
+    b.querySelector('.play').onclick = () => { if (FIS) { FIS.suona(); aggiornaFisica(); } };
+    b.querySelector('input').oninput = e => { if (FIS) { FIS.stato.ora = +e.target.value; FIS.cambia(); } };
+    b.querySelector('.gm').onclick = () => { if (FIS) { FIS.stato.giorno = (FIS.stato.giorno + 364) % 365; FIS.cambia(); } };
+    b.querySelector('.gp').onclick = () => { if (FIS) { FIS.stato.giorno = (FIS.stato.giorno + 1) % 365; FIS.cambia(); } };
+  }
+  if (b) b.hidden = !on || st.modo === 'visore' || (typeof eVisore !== 'undefined' && eVisore);
+}
+let ftGiorno = -1, inqF = null;
+// all'apertura la vista si porta di fronte alla facciata principale (verso sud-sud-ovest), un po' dall'alto
+function inquadraFisica(dt) {
+  if (!inqF || st.modo !== 'anteprima' || !controls || volo.t < 1) return;
+  inqF.da ??= camera.position.clone();
+  inqF.t = Math.min(1, inqF.t + dt / 2.2);
+  const o = FIS.oggetto.v, n3 = FIS.zona.n3;
+  fuocoDi(o, _f);
+  const dir = new THREE.Vector3(n3.x * .93, .2, n3.z * .93);          // davanti alla facciata dell'area 2, da fuori
+  camera.position.lerpVectors(inqF.da, _f.clone().addScaledVector(dir, 120 * Math.max(1, 1.15 / camera.aspect)), ease(inqF.t));
+  if (inqF.t >= 1) inqF = null;
+}
+function aggiornaFisica() {
+  const F = FIS; if (!F || !F.stato.pronta) return;
+  document.querySelectorAll('#opzioni [data-k^=f-]').forEach(b => { if (b.testo) b.textContent = b.testo(); }); legendaFisica();
+  const b = $('#ftempo'); if (!b || b.hidden) return;
+  b.querySelector('.play').textContent = F.stato.play ? '❚❚' : '▶';
+  b.querySelector('.play').classList.toggle('on', F.stato.play);
+  b.querySelector('.info b').textContent = F.etichetta();
+  const r = b.querySelector('input'); if (document.activeElement !== r) r.value = F.stato.ora;
+  const cv = b.querySelector('canvas'); if (!cv.clientWidth) return;
+  if (cv.width !== cv.clientWidth * 2) { cv.width = cv.clientWidth * 2; cv.height = cv.clientHeight * 2; ftGiorno = -1; }
+  const w = cv.width, h = cv.height, x = cv.getContext('2d'), D = F.dati(), d0 = Math.floor(F.stato.giorno) * 24;
+  x.clearRect(0, 0, w, h);
+  const v = [...Array(25).keys()].map(i => D.te10[Math.min(8759, d0 + i)] / 10), lo = Math.min(...v, 0) - 1, hi = Math.max(...v) + 1;
+  const Y = t => h - 5 - (h - 10) * (t - lo) / (hi - lo);
+  const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(251,155,6,.7)'); gr.addColorStop(1, 'rgba(120,28,109,.15)');
+  x.beginPath(); x.moveTo(0, h); v.forEach((t, i) => x.lineTo(w * i / 24, Y(t))); x.lineTo(w, h); x.closePath(); x.fillStyle = gr; x.fill();
+  x.strokeStyle = 'rgba(255,255,255,.3)'; x.setLineDash([6, 6]); x.beginPath(); x.moveTo(0, Y(0)); x.lineTo(w, Y(0)); x.stroke(); x.setLineDash([]);
+}
+function legendaFisica() {
+  let l = $('#ft-legenda');
+  if (st.materia !== 'fisica' || !FIS?.stato.pronta) { l?.remove(); return; }
+  if (!l) { l = document.createElement('div'); l.id = 'ft-legenda'; $('#hud').append(l); }
+  const [lo, hi] = FIS.intervallo(), chiave = FIS.stato.ir + FIS.stato.stagione;
+  if (l.dataset.k === chiave) return; l.dataset.k = chiave;
+  l.innerHTML = FIS.stato.ir
+    ? `<b>Temperatura della superficie esterna · facciata dell’area 2</b><i style="background:${FIS.gradienteCss()}"></i>
+    <p><span>${lo} °C</span><span>${(lo + hi) / 2} °C</span><span>${hi} °C</span></p>
+    <small>Calcolata: θse = θe + U·(θi − θe)·Rse · grigio = non calcolato · senza infiltrazioni, sole e ponti termici (dati in arrivo) · fonte: relazione E01–E03, anno tipo CTI di Torino</small>`
+    : `<b>Dispersioni di calore · facciata dell’area 2 (41,9 m)</b>
+    <small>Più sbuffi = più watt per m² (U·ΔT, la densità smette di crescere oltre 100 W/m²): escono d’inverno, entrano d’estate. Calcolo stazionario, senza infiltrazioni, sole e ponti termici (dati in arrivo) · fonte: relazione E01–E03, anno tipo CTI di Torino</small>`;
 }
 // ------------------------------------------------------------------ Informatica: barra del tempo e sollevamento
 // barra in basso: ▶/❚❚, giorno e ora, cursore su tutto ottobre (con l'andamento delle presenze dei tre edifici
@@ -812,7 +901,9 @@ const ICONE = {
     <g class="impulsi"><circle r="3"><animateMotion dur=".9s" repeatCount="indefinite" path="M24 34 L60 60"/></circle><circle r="3"><animateMotion dur=".9s" begin=".3s" repeatCount="indefinite" path="M98 90 L60 60"/></circle>
     <circle r="3"><animateMotion dur=".9s" begin=".15s" repeatCount="indefinite" path="M60 60 L96 30"/></circle><circle r="3"><animateMotion dur=".9s" begin=".45s" repeatCount="indefinite" path="M60 60 L22 88"/></circle></g></svg>`,
 };
-const SOTTOTITOLI = { geomatica: 'rilievo · nuvole di punti', modellazione: 'BIM · LOD 3 · KPI', informatica: 'sensori · dati nel tempo' };
+ICONE.fisica = `<svg viewBox="0 0 120 120"><g class="term"><rect x="52" y="14" width="16" height="62" rx="8"/><circle cx="60" cy="86" r="16"/><rect class="mercurio" x="57" y="32" width="6" height="52" rx="3"/></g>
+  <g class="onde"><path d="M24 98 Q30 88 24 78 T24 58"/><path d="M96 98 Q102 88 96 78 T96 58"/><path d="M36 104 Q42 94 36 84 T36 64"/><path d="M84 104 Q90 94 84 84 T84 64"/></g></svg>`;
+const SOTTOTITOLI = { geomatica: 'rilievo · nuvole di punti', modellazione: 'BIM · LOD 3 · KPI', informatica: 'sensori · dati nel tempo', fisica: 'infrarossi · flussi di calore' };
 function transizione(m) {                    // solo quando l'utente cambia materia (pulsanti in basso)
   if (m === st.materia) return;
   document.querySelector('#transizione')?.remove();
@@ -910,7 +1001,8 @@ function chipPlastico() {
 function suggerisci() {
   if (!st.modo) return;
   const t = { modellazione: 'Tocca la caserma per sollevarla', geomatica: 'Tocca la caserma: si solleva con la nuvola della facciata dell’area 2',
-    informatica: 'Premi ▶ e guarda la giornata: tocca un edificio o una colonnina per sollevarlo' }[st.materia];
+    informatica: 'Premi ▶ e guarda la giornata: tocca un edificio o una colonnina per sollevarlo',
+    fisica: 'Tocca un elemento della caserma: tipo, trasmittanza, flusso e fonte' }[st.materia];
   if (agganciato || st.modo === 'anteprima') $('#stato span').textContent = t;
 }
 
@@ -932,22 +1024,23 @@ function abbassa(o) {
 $('#ruota').oninput = e => { const o = attivo(); if (o) { o.rot = +e.target.value * Math.PI / 180; o.vel = 0; } };
 $('#zoom').oninput = e => { const o = attivo(); if (o) o.zoom = +e.target.value; };
 // pulsante «Solleva …» tra le opzioni, così non serve centrare il tocco sull'oggetto
+const oggettoMat = () => st.materia === 'modellazione' ? cas : st.materia === 'fisica' ? FIS?.oggetto.v : nuvF;
 function aggiornaAzione() {
   const b = $('#opzioni [data-k=azione]'); if (!b) return;
-  const o = st.materia === 'modellazione' ? cas : nuvF;
+  const o = oggettoMat();
   b.classList.toggle('giu', !!(o?.su && !o.ricompatta));
-  b.textContent = (o?.su && !o.ricompatta ? 'Rimetti ' : 'Solleva ') + (st.materia === 'modellazione' ? 'la caserma' : 'caserma e nuvola');
+  b.textContent = (o?.su && !o.ricompatta ? 'Rimetti ' : 'Solleva ') + (st.materia === 'geomatica' ? 'caserma e nuvola' : 'la caserma');
   // con l'oggetto sollevato compare «Isola …»: la vista a pagina intera solo dell'oggetto
   let i = $('#opzioni [data-k=isola]');
-  if (o?.su && !o.ricompatta) {
+  if (o?.su && !o.ricompatta && o !== FIS?.oggetto.v) {
     if (!i) { i = document.createElement('button'); i.dataset.k = 'isola'; i.className = 'azione'; i.onclick = () => apriIsola(attivo()); b.after(i); }
-    i.textContent = o === cas ? 'Isola la caserma' : 'Isola la facciata';
+    i.textContent = o === nuvF ? 'Isola la facciata' : 'Isola la caserma';
   } else if (i) i.remove();
 }
 function chipAzione() {
   const op = $('#opzioni'); if (op.querySelector('[data-k=azione]')) return;
   const b = document.createElement('button'); b.dataset.k = 'azione'; b.className = 'azione';
-  b.onclick = () => { const o = st.materia === 'modellazione' ? cas : nuvF; if (!o) return; o.su ? abbassa(o) : solleva(o); };
+  b.onclick = () => { const o = oggettoMat(); if (!o) return; o.su ? abbassa(o) : solleva(o); };
   op.append(b); aggiornaAzione();
 }
 $('#giu').onclick = () => sollevabili.forEach(o => o.su && abbassa(o));
@@ -1019,6 +1112,10 @@ function suTocco(x, y) {
   }
   if (st.materia === 'modellazione' && cas && cas.radice.visible) {
     if (ray.intersectObject(cas.pivot, true).some(h => h.object.isMesh && h.object.visible)) { if (!cas.su) solleva(cas); return true; }
+  }
+  if (st.materia === 'fisica' && FIS?.stato.pronta) {
+    const o = FIS.oggetto.v, h = ray.intersectObject(o.pivot, true).find(h => h.object.isMesh && h.object.visible && h.object.userData.cl);
+    if (h) { if (!o.su) solleva(o); else $('#stato span').textContent = FIS.leggi(h.object); return true; }
   }
   if (st.materia === 'informatica' && INF) {
     const l = INF.visibili(), h = ray.intersectObjects(l.map(o => o.pivot), true).find(h => h.object.isMesh && h.object.visible);
@@ -1092,7 +1189,7 @@ function eventi(el) {
 
 function passo(dt = Math.min(orologio.getDelta(), .1)) {
   nFoto++;
-  if (S) { muoviTraffico(dt); animaSollevabili(dt); animaIntro(dt); if (INF && st.materia === 'informatica') INF.aggiorna(dt); if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
+  if (S) { muoviTraffico(dt); animaSollevabili(dt); animaIntro(dt); if (INF && st.materia === 'informatica') INF.aggiorna(dt); if (FIS && st.materia === 'fisica') { FIS.aggiorna(dt); inquadraFisica(dt); } if (entrata.t < 1) { entrata.t = Math.min(1, entrata.t + dt / entrata.durata[entrata.m]); applicaEntrata(); } }
 }
 
 // ------------------------------------------------------------------ realtà aumentata (MindAR, marker intorno al plastico)
@@ -1457,6 +1554,7 @@ const passiGiro = [
   [5, () => nuvF && solleva(nuvF)],
   [2, () => nuvF && abbassa(nuvF)],
   [4, () => impostaMateria('informatica')],
+  [6, () => impostaMateria('fisica')],
 ];
 let giroEsploso = null;
 function avviaGiro(on) {
@@ -1743,7 +1841,7 @@ async function preparaVisore() {
       get cas() { return cas; }, get nuvF() { return nuvF; }, esploso: $('#esploso'),
       ICONE, SOTTOTITOLI,
       KPI, caricaKpi, mostraKpi, classeKpi, kpiDiMassa,
-      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale, caricaInformatica, get INF() { return INF; }, transizione,
+      solleva, abbassa, impostaMateria, passo, avviaIntro, plasticoVirtuale, dimPunti, scalaReale, caricaInformatica, get INF() { return INF; }, caricaFisica, get FIS() { return FIS; }, transizione,
       imposta: (r, s, c) => { renderer = r; scene = s; camera = c; }
     });
     msg.textContent = 'Pronto. Mettiti davanti al plastico, dal lato dei marker 1 e 2. Se non hai il plastico stampato, dentro potrai usare quello virtuale.';
@@ -1767,7 +1865,7 @@ $('#anteprima').onclick = async () => {
 };
 // link diretto per materia (un QR per ogni docente): …/#geomatica, #modellazione, #informatica
 const daLink = location.hash.slice(1).split('-');
-if (['geomatica', 'modellazione', 'informatica'].includes(daLink[0])) {
+if (['geomatica', 'modellazione', 'informatica', 'fisica'].includes(daLink[0])) {
   st.materia = daLink[0];
   document.querySelectorAll('#intro [data-materia]').forEach(b => b.classList.toggle('attiva', b.dataset.materia === st.materia));
 }
