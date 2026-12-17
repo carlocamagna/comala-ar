@@ -727,7 +727,7 @@ function disegnaFisica(P, y) {                  // menu essenziale (17/12): oggi
   y += 66;
   y = testoA(P, F.riassunto(), 28, y, 584, 15, '#f2f5f8') + 8;
   if (s.ultimo) y = testoA(P, s.ultimo, 28, y, 584, 15, '#cfd6dd') + 8;
-  return testoA(P, 'Solo la facciata dell’area 2, ora più fredda (inverno) o più calda (estate) dell’anno tipo CTI. Domani: vetri basso-emissivi e cappotto 4 cm (ipotesi). Fonte: relazione E01–E03.', 28, y, 584, 13, '#8593a0') + 14;
+  return testoA(P, 'Solo la facciata dell’area 2, ora più fredda (inverno) o più calda (estate) dell’anno tipo CTI. Domani: vetri basso-emissivi e cappotto 4 cm (intervento 3 della E02). Fonte: relazione E01–E03.', 28, y, 584, 13, '#8593a0') + 14;
 }
 // sezione della parete a grandezza vera (17/12): il plastico si ingrandisce verso la facciata dell'area 2, dissolvenza,
 // e si è in piedi davanti al taglio della parete (fisica.js, sezione3D), con l'aula a sinistra e l'esterno a destra

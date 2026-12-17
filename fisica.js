@@ -240,7 +240,7 @@ export function aggiorna(dt, forza) {
     u.uScala.value = cam.projectionMatrix.elements[5] * ((vista.cam ? vista.h : C.altezza()) / 2) * .8 * Math.min(1, cam.aspect * 1.4) * sc;
   }
 }
-export function interventi(v) {           // un solo interruttore: vetri basso-emissivi + cappotto 4 cm (ipotesi)
+export function interventi(v) {           // un solo interruttore: vetri basso-emissivi + cappotto 4 cm (E02 intervento 3)
   if (v === undefined) return stato.vetri === 2 && stato.cappotto;
   stato.vetri = v ? 2 : 0; stato.cappotto = !!v; stato.persiane = false; cambia();
 }
@@ -269,7 +269,7 @@ export function leggi(mesh) {
   const nomi = { vetro_p1: 'Finestra del primo piano', vetro_pt: 'Finestra del piano terra' };
   let t = `${nomi[c] || K.nome} · U ${f1(u, 2)} W/(m²K) · ${Math.abs(Math.round(q))} W/m² ${verso} · superficie ${f1(th)} °C`;
   if ((c === 'vetro_p1' || c === 'vetro_pt') && stato.persiane) t += ' · persiane chiuse';
-  if (c === 'parete' && stato.cappotto) t += ' · cappotto 4 cm (ipotesi)';
+  if (c === 'parete' && stato.cappotto) t += ' · cappotto 4 cm (E02 int. 3)';
   const A = D.aree?.[c]; if (A) t += ` · ${Math.round(A)} m² nella facciata → ${f1(Math.abs(q) * A / 1000)} kW`;
   return t + ' — fonte: ' + K.fonte;
 }
@@ -390,7 +390,7 @@ export function disegnaStrati(x, W, H, dt, suFondo) {
   x.fillStyle = '#f2f5f8'; x.font = `600 ${stretto ? 16 : 19}px "IBM Plex Sans", system-ui, sans-serif`;
   x.fillText('Parete MLP01 · muratura in mattoni pieni', 0, 22);
   x.fillStyle = '#9aa7b4'; x.font = `400 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
-  x.fillText((SV.cap > .5 ? 'con cappotto 4 cm (ipotesi)' : 'com’è oggi') + ` · U ${fc(P.U, 3)} W/(m²K) · ${stretto ? 'sezione in scala' : 'sezione orizzontale in scala'}`, 0, 22 + fs + 6);
+  x.fillText((SV.cap > .5 ? 'con cappotto 4 cm (E02 int. 3)' : 'com’è oggi') + ` · U ${fc(P.U, 3)} W/(m²K) · ${stretto ? 'sezione in scala' : 'sezione orizzontale in scala'}`, 0, 22 + fs + 6);
   // geometria della sezione
   const righeN = 3, top = 64 + righeN * (fs * 2 + 12), bot = H - (stretto ? 122 : 84), hS = bot - top;
   const muro = W * (stretto ? .5 : .46), kx = muro / 45, gap = e * (stretto ? 16 : 26);
@@ -841,6 +841,6 @@ export function testoSezione() {
   return {
     num: f(q), cosa: `${via} ${sez.finestra ? 'dal vetro' : 'dal muro'} per ogni m²` + (sez.finestra ? ` (muro: ${f(P.q)})` : ''),
     conf: domani ? `Oggi sarebbero ${f(altro)}` : `Domani, con ${sez.finestra ? 'vetri basso-emissivi' : 'cappotto 4 cm'}: ${f(altro)} (${Math.round((Math.abs(altro) / Math.abs(q) - 1) * 100)} %)`,
-    fonte: `${fc(P.ti)} °C dentro, ${fc(P.te)} °C fuori (ora più ${stato.stagione === 'inverno' ? 'fredda' : 'calda'} dell’anno tipo CTI). Fonti: E02 parete MLP01; E03 vetrocamera e basso-emissivo; cappotto 4 cm: ipotesi E02 f).`
+    fonte: `${fc(P.ti)} °C dentro, ${fc(P.te)} °C fuori (ora più ${stato.stagione === 'inverno' ? 'fredda' : 'calda'} dell’anno tipo CTI). Fonti: E02 parete MLP01; E03 vetrocamera e basso-emissivo; cappotto 4 cm + intonaco 1 cm: E02 intervento 3.`
   };
 }
