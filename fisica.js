@@ -729,12 +729,22 @@ export function sezione3D(opz = {}) {
   Z.palco = new T.Mesh(new T.PlaneGeometry(17, 6), new T.MeshBasicMaterial({ color: 0xbfe3f0, transparent: true, opacity: .12, depthWrite: false }));
   Z.palco.rotation.x = -Math.PI / 2; Z.palco.position.set(1.3, 0, 3); Z.palco.visible = !!opz.palco; g.add(Z.palco);
   const griglia = new T.GridHelper(17, 34, 0x9fd6ea, 0x9fd6ea); griglia.material.transparent = true; griglia.material.opacity = .18; griglia.scale.z = 6 / 17; griglia.position.set(0, .002, 0); Z.palco.add(griglia); griglia.rotation.x = Math.PI / 2;
-  // flusso di calore (17/12 sera): una freccia a chevron per zona (muro, vetro) che attraversa la parete davanti al taglio;
-  // più è grossa e veloce, più calore passa; il colore segue la temperatura (arancio caldo → azzurro freddo)
-  const forma = new T.Shape([[0, .5], [.42, 0], [0, -.5], [-.2, -.5], [.22, 0], [-.2, .5]].map(([a, b]) => new T.Vector2(a, b)));
-  const gCh = new T.ShapeGeometry(forma);
-  Z.frecce = [0, 1].map(() => { const ch = []; for (let j = 0; j < 9; j++) { const m = new T.Mesh(gCh, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false }));
-    m.renderOrder = 8; m.frustumCulled = false; g.add(m); ch.push(m); } return { ch, f: 0 }; });
+  // flusso di calore (18/12, richiesta dell'utente: «linee ondulate»): per zona (muro, vetro) fino a 4 linee ondulate
+  // che attraversano la parete davanti al taglio, con la punta dal lato freddo; più calore = più linee, più spesse e più
+  // veloci; il colore segue la temperatura (arancio caldo → azzurro freddo). Nastri ricalcolati a ogni fotogramma.
+  const NP = 90, idx = [];
+  for (let j = 0; j < NP; j++) { const a = j * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const gTesta = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute([0, .5, 0, .9, 0, 0, 0, -.5, 0], 3));
+  Z.onde = [0, 1].map(() => [0, 1, 2, 3].map(() => {
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(new Float32Array((NP + 1) * 6), 3));
+    geo.setAttribute('color', new T.BufferAttribute(new Float32Array((NP + 1) * 8), 4)); geo.setIndex(idx);
+    const m = new T.Mesh(geo, new T.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false }));
+    const h = new T.Mesh(gTesta, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false }));
+    m.renderOrder = h.renderOrder = 8; m.frustumCulled = h.frustumCulled = false; g.add(m, h);
+    return { m, h };
+  }));
+  Z.fase = 0;
   // calore: puntini, profilo di temperatura sul piano del taglio, etichette
   Z.pti = new T.InstancedMesh(new T.SphereGeometry(.034, 8, 6), new T.MeshBasicMaterial({ toneMapped: false }), 500);
   Z.pti.count = 0; Z.pti.frustumCulled = false; Z.pti.renderOrder = 6; g.add(Z.pti);
@@ -821,19 +831,30 @@ export function passoSezione(dt) {
     M.makeScale(f, f, f).setPosition(p.x, p.y, p.z); Z.pti.setMatrixAt(n, M);
     Z.pti.setColorAt(n, col.copy(freddo).lerp(caldo, Math.min(1, Math.max(0, (t - Math.min(ti, te)) / Math.max(1, Math.abs(ti - te)))))); n++;
   }
-  // frecce: muro (a metà altezza, o sopra la finestra) e vetro
-  const fr = sez.finestra ? [[P.q, pM, (ARC + HS) / 2], [qg, pV, (DAV + ARC) / 2]] : [[P.q, pM, 1.75]];
-  const qMax = Math.max(60, ...fr.map(([q]) => Math.abs(q))), fuoco = PR.coda.length ? .15 : 1;
-  Z.frecce.forEach((F, i) => {
-    const d = fr[i]; F.ch.forEach(m => m.visible = !!d); if (!d) return;
-    const [q, pts, y] = d, s = Math.sign(q) || 1, h = .22 + .62 * Math.min(1, Math.abs(q) / qMax);
-    F.f = (F.f + dt * (.05 + .1 * Math.abs(q) / qMax)) % 1;
-    F.ch.forEach((m, j) => {
-      const u = (F.f + j / F.ch.length) % 1, xx = s > 0 ? Xa + u * (Xb - Xa) : Xb - u * (Xb - Xa), t = lerpT(pts, xx);
-      const fade = Math.min(1, u / .12, (1 - u) / .12);
-      m.position.set(xx, y, .4); m.scale.set(s * h * .9, h, 1);
-      m.material.color.copy(freddo).lerp(caldo, Math.min(1, Math.max(0, (t - Math.min(ti, te)) / Math.max(1, Math.abs(ti - te)))));
-      m.material.opacity = .9 * fade * fuoco;
+  // linee ondulate: muro (a metà altezza, o sopra la finestra) e vetro
+  const fr = sez.finestra ? [[P.q, pM, (ARC + HS) / 2, .22], [qg, pV, (DAV + ARC) / 2, .3]] : [[P.q, pM, 1.75, .36]];
+  const qMax = Math.max(60, ...fr.map(([q]) => Math.abs(q))), fuoco = PR.coda.length ? .15 : 1, cT = new T.Color();
+  const colT = t => cT.copy(freddo).lerp(caldo, Math.min(1, Math.max(0, (t - Math.min(ti, te)) / Math.max(1, Math.abs(ti - te)))));
+  Z.fase += dt;
+  Z.onde.forEach((zona, i) => {
+    const d = fr[i];
+    zona.forEach(({ m, h }, l) => {
+      const r = d ? Math.abs(d[0]) / qMax : 0, n = d ? Math.max(1, Math.round(4 * r)) : 0;
+      m.visible = h.visible = l < n; if (!m.visible) return;
+      const [q, pts, yc, passo] = d, s = Math.sign(q) || 1, w = .025 + .04 * r, A = .075, kk = 2 * Math.PI / .75;
+      const ph = Z.fase * (1.5 + 3 * r) * s + l * 1.7, yl = yc + (l - (n - 1) / 2) * passo, x0 = Xa + (s > 0 ? .1 : .55), x1 = Xb - (s > 0 ? .55 : .1);
+      const pos = m.geometry.attributes.position.array, cc = m.geometry.attributes.color.array, NPt = pos.length / 6 - 1;
+      for (let j = 0; j <= NPt; j++) {
+        const u = j / NPt, x = x0 + u * (x1 - x0), y = yl + A * Math.sin(kk * x - ph), dy = A * kk * Math.cos(kk * x - ph) * (x1 - x0);
+        const L = Math.hypot(x1 - x0, dy), nx = -dy / L * w / 2, ny = (x1 - x0) / L * w / 2;
+        pos.set([x + nx, y + ny, .4, x - nx, y - ny, .4], j * 6);
+        const c = colT(lerpT(pts, x)), uu = s > 0 ? u : 1 - u, al = .92 * fuoco * Math.min(1, uu / .1 + .15, 1);
+        cc.set([c.r, c.g, c.b, al, c.r, c.g, c.b, al], j * 8);
+      }
+      m.geometry.attributes.position.needsUpdate = m.geometry.attributes.color.needsUpdate = true;
+      const xh = s > 0 ? x1 : x0, yh = yl + A * Math.sin(kk * xh - ph);   // punta sul lato verso cui va il calore
+      h.position.set(xh + s * .02, yh, .4); h.scale.set(s * (.16 + .14 * r), .2 + .16 * r, 1);
+      h.material.color.copy(colT(lerpT(pts, xh))); h.material.opacity = .95 * fuoco;
     });
   });
   Z.pti.visible = !PR.coda.length;
