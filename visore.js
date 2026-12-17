@@ -373,30 +373,41 @@ function seleziona(g, giu) {
     k: 1 / man.radice.getWorldScale(new T.Vector3()).y }; vibra(); return; }
   const cas = A.cas;
   if (A.st.materia === 'modellazione' && cas && risale(ob, cas.pivot)) {
-    if (!cas.su) { A.solleva(cas); vibra(); disegnaMenu(); return; }
+    if (!cas.su) { sollevaOcchi(cas); vibra(); disegnaMenu(); return; }
     g.presa = { tipo: 'oggetto', o: cas, ...inizioGiro(g), rot0: cas.rot, d0: null, e0: +A.esploso.value };
     return;
   }
   if (A.st.materia === 'geomatica' && A.nuvF && (ob.userData.tocca || risale(ob, A.nuvF.pivot))) {
-    if (!A.nuvF.su) { A.solleva(A.nuvF); vibra(); disegnaMenu(); return; }
+    if (!A.nuvF.su) { sollevaOcchi(A.nuvF); vibra(); disegnaMenu(); return; }
     g.presa = { tipo: 'oggetto', o: A.nuvF, ...inizioGiro(g), rot0: A.nuvF.rot };
     return;
   }
   if (A.st.materia === 'fisica' && A.FIS?.oggetto.v && risale(ob, A.FIS.oggetto.v.pivot)) {
     const o = A.FIS.oggetto.v;
-    if (!o.su) { A.solleva(o); vibra(); disegnaMenu(); return; }
+    if (!o.su) { sollevaOcchi(o); vibra(); disegnaMenu(); return; }
     if (ob.userData.cl) { A.FIS.stato.ultimo = A.FIS.leggi(ob); disegnaMenu(); vibra(); }
     g.presa = { tipo: 'oggetto', o, ...inizioGiro(g), rot0: o.rot }; return;
   }
   if (A.st.materia === 'informatica' && A.INF) {
     const o = A.INF.toccabili().find(o => risale(ob, o.pivot));
-    if (o) { if (!o.su) { A.solleva(o); vibra(); disegnaMenu(); return; } g.presa = { tipo: 'oggetto', o, ...inizioGiro(g), rot0: o.rot }; return; }
+    if (o) { if (!o.su) { sollevaOcchi(o); vibra(); disegnaMenu(); return; } g.presa = { tipo: 'oggetto', o, ...inizioGiro(g), rot0: o.rot }; return; }
   }
   if (st.modo === 'vera') teletrasporto(h.point);
 }
 async function vediDaVicino(o) {
   if (st.modo === 'vera') await vaiVera(false);
-  o.su ? A.abbassa(o) : A.solleva(o); disegnaMenu();
+  o.su ? A.abbassa(o) : sollevaOcchi(o); disegnaMenu();
+}
+// 18/12 (richiesta dell'utente: «molto più facile alzare gli oggetti a vista occhi»): sollevato nel visore, l'oggetto
+// sale da solo con il centro all'altezza degli occhi; poi, pizzicato, la mano su o giù lo alza o lo abbassa 1:1
+function sollevaOcchi(o) { A.solleva(o); aOcchi(o); }
+function aOcchi(o) {
+  const cam = renderer.xr.getCamera(); cam.updateMatrixWorld();
+  const testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld), par = o.pivot.parent; par.updateMatrixWorld(true);
+  const ks = par.getWorldScale(new T.Vector3()).y || 1, base = par.localToWorld(new T.Vector3(o.pivot.position.x, 0, o.pivot.position.z));
+  const box = new T.Box3().setFromObject(o.contenuto), sNow = o.pivot.scale.y || 1, sFin = o.scala * (o.zoom || 1);
+  const hFin = box.isEmpty() ? .2 : Math.min(1.2, (box.max.y - box.min.y) / sNow * sFin);
+  o.alza = THREEclamp((testa.y - .1 - hFin / 2 - base.y) / ks, o.alza0, 4000);
 }
 const risale = (o, p) => { for (let x = o; x; x = x.parent) if (x === p) return true; return false; };
 // pizzicando l'oggetto sollevato e spostando la mano a destra o a sinistra lo si gira (30 cm di gesto = mezzo giro)
@@ -417,10 +428,13 @@ function passoIngressi() {
     const g = prese[0], p = g.presa; p.d0 = null;
     const dx = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).sub(p.p0).dot(p.destra);
     p.o.rot = p.rot0 + dx / .3 * Math.PI;
+    if (p.a0 == null) { p.a0 = p.o.alza; p.kA = 1 / (p.o.pivot.parent.getWorldScale(new T.Vector3()).y || 1); }   // mano su/giù: alza o abbassa
+    const dy = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).y - p.p0.y;
+    p.o.alza = THREEclamp(p.a0 + dy * p.kA, p.o.alza0 * .3, 4000);
   }
   for (const g of ingressi) if (g.presa?.tipo === 'alza') {
     const p = g.presa, y = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).y;
-    p.o.alza = THREEclamp(p.a0 + (y - p.y0) * p.k, p.o.alza0 * .3, 1000);
+    p.o.alza = THREEclamp(p.a0 + (y - p.y0) * p.k, p.o.alza0 * .3, 4000);
   }
   for (const g of ingressi) if (g.presa?.tipo === 'sposta') {          // menu trascinato col raggio: resta dove lo lasci
     g.ctrl.updateMatrixWorld();
@@ -772,7 +786,7 @@ function rigaSollevato(P, y, cosa) {             // come sul telefono: isola l'o
   bottone(P, 'isola', st.isola ? 'Mostra il plastico' : 'Isola ' + cosa, 24, y, 288, 50, { on: !!st.isola });
   bottone(P, 'gira-s', '⟲', 328, y, 140, 50); bottone(P, 'gira-d', '⟳', 476, y, 140, 50);
   y += 58;
-  return testoA(P, 'Per girarla: pizzicala e sposta la mano a destra o a sinistra. Puoi anche camminarci intorno.', 28, y + 4, 580, 15, '#8593a0') + 14;
+  return testoA(P, 'Pizzicala: mano a destra o sinistra la gira, mano su o giù la alza. Puoi anche camminarci intorno.', 28, y + 4, 580, 15, '#8593a0') + 14;
 }
 function disegnaOpzioni(P) {
   let y = 80;
@@ -830,7 +844,7 @@ function premiPannello(mesh, uv, g, poke = false) {
     else if (k === 'gm' || k === 'gp') { s.giorno = (s.giorno + (k === 'gp' ? 1 : 364)) % 365; F.cambia(); }
     s.ultimo = '';
   }
-  else if (id === 'solleva') { const o = oggMat(); if (o) { if (st.modo === 'vera') vaiVera(false); if (o.su) { isola(false); A.abbassa(o); } else A.solleva(o); } }
+  else if (id === 'solleva') { const o = oggMat(); if (o) { if (st.modo === 'vera') vaiVera(false); if (o.su) { isola(false); A.abbassa(o); } else sollevaOcchi(o); } }
   else if (id === 'isola') isola(!st.isola);
   else if (id === 'gira-s' || id === 'gira-d') { const o = oggMat(); if (o) o.rot += (id === 'gira-d' ? -1 : 1) * Math.PI / 4; }
   else if (id === 'vera') vaiVera(st.modo !== 'vera');
@@ -943,7 +957,7 @@ function azioneGuida(id) {
 const TUT = [
   ['Benvenuto in COMALA', 'Questo è il plastico dell’area COMALA. È diviso in quattro materie: ognuna approfondisce le esercitazioni fatte durante l’anno.'],
   ['Indica e pizzica', 'Punta la mano (o il controller) su un pulsante e unisci pollice e indice per premerlo. Così scegli la materia e usi i comandi del menu.'],
-  ['Gira e solleva', 'Cammina intorno al plastico per guardarlo da ogni lato. Pizzica un edificio per sollevarlo e, tenendolo pizzicato, muovi la mano per ruotarlo.'],
+  ['Gira e solleva', 'Cammina intorno al plastico. Pizzica un edificio: sale da solo all’altezza degli occhi. Tenendolo pizzicato, mano a destra o a sinistra lo gira, su o giù lo alza.'],
   ['Guarda da vicino', 'Ogni materia ha i suoi comandi: isola un oggetto, portalo all’altezza degli occhi o entra a grandezza vera. Buona visita!']];
 const DUR_T = 8.5;
 const tut = { on: false, i: 0, t: 0, r: 0 };
@@ -1312,5 +1326,5 @@ function leggi(k) { try { return localStorage.getItem(k) || ''; } catch (e) { re
 function scrivi(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
 
 // per le prove con l'emulatore (nessun effetto sul visore)
-export const prova = { st, tut, avviaTutorial, entraSezione, get tutP() { return tutP; }, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
+export const prova = { st, tut, avviaTutorial, sollevaOcchi, entraSezione, get tutP() { return tutP; }, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
   get menu() { return menu; }, get guida() { return guida; }, get A() { return A; }, sferaDi, get alone() { return alone; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };
