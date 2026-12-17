@@ -839,22 +839,22 @@ export function passoSezione(dt) {
   Z.onde.forEach((zona, i) => {
     const d = fr[i];
     zona.forEach(({ m, h }, l) => {
-      const r = d ? Math.abs(d[0]) / qMax : 0, n = d ? Math.max(1, Math.round(4 * r)) : 0;
+      const r = d ? Math.abs(d[0]) / qMax : 0, n = d ? Math.max(1, Math.round(3 * r)) : 0;   // flussi più lievi (18/12)
       m.visible = h.visible = l < n; if (!m.visible) return;
-      const [q, pts, yc, passo] = d, s = Math.sign(q) || 1, w = .025 + .04 * r, A = .075, kk = 2 * Math.PI / .75;
-      const ph = Z.fase * (1.5 + 3 * r) * s + l * 1.7, yl = yc + (l - (n - 1) / 2) * passo, x0 = Xa + (s > 0 ? .1 : .55), x1 = Xb - (s > 0 ? .55 : .1);
+      const [q, pts, yc, passo] = d, s = Math.sign(q) || 1, w = .012 + .018 * r, A = .05, kk = 2 * Math.PI / .75;
+      const ph = Z.fase * (1 + 1.8 * r) * s + l * 1.7, yl = yc + (l - (n - 1) / 2) * passo, x0 = Xa + (s > 0 ? .1 : .55), x1 = Xb - (s > 0 ? .55 : .1);
       const pos = m.geometry.attributes.position.array, cc = m.geometry.attributes.color.array, NPt = pos.length / 6 - 1;
       for (let j = 0; j <= NPt; j++) {
         const u = j / NPt, x = x0 + u * (x1 - x0), y = yl + A * Math.sin(kk * x - ph), dy = A * kk * Math.cos(kk * x - ph) * (x1 - x0);
         const L = Math.hypot(x1 - x0, dy), nx = -dy / L * w / 2, ny = (x1 - x0) / L * w / 2;
         pos.set([x + nx, y + ny, .4, x - nx, y - ny, .4], j * 6);
-        const c = colT(lerpT(pts, x)), uu = s > 0 ? u : 1 - u, al = .92 * fuoco * Math.min(1, uu / .1 + .15, 1);
+        const c = colT(lerpT(pts, x)), uu = s > 0 ? u : 1 - u, al = .55 * fuoco * Math.min(1, uu / .1 + .15, 1);
         cc.set([c.r, c.g, c.b, al, c.r, c.g, c.b, al], j * 8);
       }
       m.geometry.attributes.position.needsUpdate = m.geometry.attributes.color.needsUpdate = true;
       const xh = s > 0 ? x1 : x0, yh = yl + A * Math.sin(kk * xh - ph);   // punta sul lato verso cui va il calore
-      h.position.set(xh + s * .02, yh, .4); h.scale.set(s * (.16 + .14 * r), .2 + .16 * r, 1);
-      h.material.color.copy(colT(lerpT(pts, xh))); h.material.opacity = .95 * fuoco;
+      h.position.set(xh + s * .02, yh, .4); h.scale.set(s * (.1 + .07 * r), .13 + .08 * r, 1);
+      h.material.color.copy(colT(lerpT(pts, xh))); h.material.opacity = .6 * fuoco;
     });
   });
   Z.pti.visible = !PR.coda.length;
