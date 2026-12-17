@@ -753,7 +753,7 @@ export function sezione3D(opz = {}) {
   Z.linea = []; for (let j = 0; j < 16; j++) { const a = asta3(bianco, .016); g.add(a); Z.linea.push(a); }
   Z.nodi = []; for (let j = 0; j < 8; j++) { const n = new T.Mesh(new T.SphereGeometry(.035, 10, 8), bianco); g.add(n); Z.nodi.push(n); }
   const filo = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, depthTest: false, toneMapped: false });
-  Z.lbT = cartello(1.9, .82); Z.lbT.userData.asta = asta3(filo, .005); Z.lbT.userData.punto = new T.Mesh(new T.SphereGeometry(.022, 10, 8), filo);
+  Z.lbT = cartello(1.3, .44);   /* 18/12: scritte più piccole */ Z.lbT.userData.asta = asta3(filo, .005); Z.lbT.userData.punto = new T.Mesh(new T.SphereGeometry(.022, 10, 8), filo);
   Z.lbT.userData.asta.renderOrder = Z.lbT.userData.punto.renderOrder = 19; g.add(Z.lbT, Z.lbT.userData.asta, Z.lbT.userData.punto);
   // fascia di luce sul taglio dello strato presentato (gli strati da 1-2 cm da soli si vedrebbero poco)
   const mA = () => new T.MeshBasicMaterial({ color: 0xfff3d6, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
@@ -917,18 +917,18 @@ function passoPresenta(dt) {
   velo.material.opacity = .12 * k; velo.scale.set(wA, hA, 1); velo.position.set(xx, (y0A + y1A) / 2, .012);
   for (const [b, sx] of [[b1, -1], [b2, 1]]) { b.material.opacity = .95 * k; b.scale.set(.014, hA, 1); b.position.set(xx + sx * wA / 2, (y0A + y1A) / 2, .014); }
   const colS = v.vetro ? '#bfe3f0' : (STILI[D.strati.cap[v.i].nome] || ['#ccc'])[0];
-  scriviCartello(lb, [[nV > 1 ? `STRATO ${iV} DI ${nV}` : (v.vetro ? 'FINESTRA' : 'STRATO'), .55, 'rgba(235,242,248,.7)', 600], [testo[0], 1, '#ffffff', 650], [testo[1], 1.3, colS === '#ccc' ? '#9fd6ea' : '#9fd6ea', 700]], { barra: colS });
+  scriviCartello(lb, [[testo[0], 1, '#ffffff', 650], [testo[1], 1.05, '#9fd6ea', 700]], { barra: colS });
   let K = Math.min(sez.scala, 1.15); const yy = v.vetro ? 2.25 : 2.0, xl = Z.xe / 2;
   if (C.visore?.()) {                            // nel visore il cartello ha sempre la stessa grandezza apparente
     const o = C.occhio?.(), w = new T.Vector3(xl, yy + .5, .35); lb.parent.localToWorld(w);
-    if (o) K = Math.min(2.4, Math.max(.7, new T.Vector3().setFromMatrixPosition(o.matrixWorld).distanceTo(w) / 2.4));
+    if (o) K = Math.min(1.6, Math.max(.6, new T.Vector3().setFromMatrixPosition(o.matrixWorld).distanceTo(w) / 3.6));
   }   // il cartello sta al centro della parete, il filo va allo strato
   lb.scale.set(lb.userData.w * K, lb.userData.h * K, 1); lb.center.set(.5, 0);
   lb.visible = a.visible = p.visible = k > 0;
   lb.material.opacity = a.material.opacity = k;
   const zS = v.vetro ? .05 : .05 + .35 * k;     // lo strato selezionato esce verso chi guarda: il filo lo segue
-  lb.position.set(xl, yy + .45 * K + (1 - k) * .08, .45);
-  tra(a, [xx, yy, zS], [xl, yy + .45 * K, .45]); p.position.set(xx, yy, zS);
+  lb.position.set(xl, yy + .32 * K + (1 - k) * .06, .45);
+  tra(a, [xx, yy, zS], [xl, yy + .32 * K, .45]); p.position.set(xx, yy, zS);
   if (PR.t >= dur) { PR.coda.shift(); PR.t = 0; if (v.vetro) Z.lay[1].traverse(o => { if (o.userData.vetro) o.material.opacity = .3; }); }
 }
 // riassunto per i comandi della sezione (telefono e visore)
