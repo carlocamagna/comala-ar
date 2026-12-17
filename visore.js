@@ -261,7 +261,8 @@ function conferma() {
   st.fase = 'pronto'; mostraPlasticoVirtuale(st.virtuale); guida.mesh.visible = false;
   A.KPI.cambio = k => { if (st.kpi !== k) { st.kpi = k; if (!k) scheda.mesh.visible = false; disegnaMenu(); } };   // es. «Solleva la caserma» spegne i KPI
   A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu(); mostraMateria(A.st.materia);
-  if (!leggi('comala-tutorial')) avviaTutorial(2.6);
+  // il tutorial parte a ogni nuova sessione (17/12: il visore passa di mano in mano; prima partiva solo la prima volta)
+  if (!st.tutFatto) { st.tutFatto = true; avviaTutorial(2.6); }
   else avviso('Il menu è accanto al plastico: indica e pizzica. Trascinalo dalla barra in alto');
 }
 

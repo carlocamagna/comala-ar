@@ -529,8 +529,8 @@ function scatola(x0, x1, y0, y1, z0, z1, mat, k = 1) {     // parallelepipedo co
 }
 const matS = (color, o = {}) => new T.MeshStandardMaterial({ color, roughness: .85, ...o });
 function cartello(w, h = w / 4) {                // etichetta sempre rivolta a chi guarda, testo su canvas
-  const c = document.createElement('canvas'); c.width = 768; c.height = Math.round(768 * h / w);
-  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+  const c = document.createElement('canvas'); c.width = 1024; c.height = Math.round(1024 * h / w);
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 4;
   const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
   s.scale.set(w, h, 1); s.renderOrder = 20; s.userData = { c, tex, testo: '', w, h };
   return s;
@@ -574,10 +574,51 @@ function tra(m, a, b) {                          // cilindro unitario steso tra 
   m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); m.scale.set(1, L, 1);
   m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(dx / L, dy / L, dz / L));
 }
-function persona(tipo, maglia) {                 // modelli CC0 (Quaternius) del plastico; in mancanza una sagoma semplice
-  const m = C.CC?.[tipo], g = new T.Group();
-  if (m) { g.add(new T.Mesh(m.carr, matS(maglia)), new T.Mesh(m.det, new T.MeshStandardMaterial({ vertexColors: true, roughness: .8 }))); }
-  else { const b = new T.Mesh(new T.CapsuleGeometry(.2, tipo.includes('Sitting') ? .5 : 1.1, 4, 8), matS(maglia)); b.position.y = tipo.includes('Sitting') ? .8 : .95; g.add(b); }
+// persone (17/12 sera): sagome articolate fatte di capsule, sempre riconoscibili come persone anche nel visore
+// (i modelli CC0 del plastico nel Quest apparivano come colonne). Guardano +x; userData.anima(t) muove gambe e braccia.
+const GP = {}, geoP = (k, f) => GP[k] ??= f();
+const PELLI = [0xf1c7a5, 0xd9a57e, 0xa86f4c, 0xf3d4bb, 0xc68a5e], PANT = [0x2f3a4f, 0x4a4f57, 0x6b5a45, 0x1f2630, 0x3d4a3a],
+  CAPELLI = [0x3b2a20, 0x1d1a18, 0x8a6a3e, 0x5a3a26, 0xb98a52];
+function arto(l, r, mat) { const piv = new T.Group(), m = new T.Mesh(geoP(`c${l}${r}`, () => new T.CapsuleGeometry(r, l - 2 * r, 4, 10)), mat); m.position.y = -l / 2; piv.add(m); return piv; }
+function persona(tipo, maglia, idx = 0) {
+  const seduto = tipo.includes('Sitting'), donna = tipo.startsWith('Female');
+  const pelle = matS(PELLI[idx % 5]), pant = matS(PANT[(idx + 2) % 5]), cam = matS(maglia), cap = matS(CAPELLI[(idx + 1) % 5]), scarpe = matS(0x24262a);
+  const g = new T.Group(), cor = new T.Group(); g.add(cor); cor.position.y = seduto ? .54 : .95;
+  const gambe = [], braccia = [];
+  for (const s of [-1, 1]) {
+    const co = arto(.46, .078, pant); co.position.z = s * .095;
+    const st = arto(.46, .062, pant); st.position.y = -.46; co.add(st);
+    const pi = new T.Mesh(geoP('pie', () => new T.BoxGeometry(.25, .08, .1)), scarpe); pi.position.set(.06, -.45, 0); st.add(pi);
+    cor.add(co); gambe.push([co, st]);
+  }
+  const bu = new T.Group(); cor.add(bu);
+  const tor = new T.Mesh(geoP('tor', () => new T.CapsuleGeometry(.15, .26, 4, 12)), cam); tor.scale.set(.72, 1, 1.28); tor.position.y = .29; bu.add(tor);
+  const bac = new T.Mesh(geoP('bac', () => new T.CapsuleGeometry(.13, .06, 4, 10)), pant); bac.scale.set(.82, 1, 1.32); bac.position.y = .03; bu.add(bac);
+  const col = new T.Mesh(geoP('col', () => new T.CylinderGeometry(.045, .05, .1, 10)), pelle); col.position.y = .58; bu.add(col);
+  const te = new T.Group(); te.position.y = .72; bu.add(te);
+  const vi = new T.Mesh(geoP('testa', () => new T.SphereGeometry(.105, 16, 12)), pelle); vi.scale.set(.95, 1.1, .9); te.add(vi);
+  const ca = new T.Mesh(geoP('cap', () => new T.SphereGeometry(.113, 16, 10, 0, Math.PI * 2, 0, Math.PI * .55)), cap); ca.position.set(-.012, .02, 0); ca.rotation.z = .25; te.add(ca);
+  if (donna) { const co2 = new T.Mesh(geoP('coda', () => new T.CapsuleGeometry(.075, .16, 4, 8)), cap); co2.position.set(-.07, -.07, 0); co2.scale.z = 1.3; te.add(co2); }
+  for (const s of [-1, 1]) { const oc = new T.Mesh(geoP('occhio', () => new T.SphereGeometry(.014, 8, 6)), matS(0x1d1d1f)); oc.position.set(.092, .015, s * .035); te.add(oc); }
+  for (const s of [-1, 1]) {
+    const sp = arto(.3, .052, cam); sp.position.set(0, .5, s * .2); bu.add(sp);
+    const av = arto(.27, .043, pelle); av.position.y = -.3; sp.add(av);
+    const ma = new T.Mesh(geoP('mano', () => new T.SphereGeometry(.046, 10, 8)), pelle); ma.position.y = -.28; av.add(ma);
+    braccia.push([sp, av]);
+  }
+  if (seduto) {                                  // seduto al tavolo: cosce in avanti, mani sul piano (0,76 m)
+    for (const [co, st] of gambe) { co.rotation.z = Math.PI / 2; st.rotation.z = -Math.PI / 2; }
+    bu.rotation.z = -.08;
+    for (const [sp, av] of braccia) { sp.rotation.z = .35; av.rotation.z = 1.4; }
+    g.userData.anima = t => { braccia.forEach(([, av], i) => { av.rotation.z = 1.4 + .06 * Math.sin(t * 9 + i * 2 + idx); }); te.rotation.z = -.12 + .05 * Math.sin(t * .7 + idx); };
+  } else {
+    g.userData.anima = ph => {                   // camminata: gambe e braccia in opposizione, ginocchio piegato in fase di ritorno
+      const a = .42 * Math.sin(ph);
+      gambe.forEach(([co, st], i) => { const s = i ? -1 : 1; co.rotation.z = s * a; st.rotation.z = -Math.max(0, -Math.sin(ph + (i ? Math.PI : 0))) * .7; });
+      braccia.forEach(([sp, av], i) => { sp.rotation.z = (i ? 1 : -1) * a * .8; av.rotation.z = .25; });
+    };
+    g.userData.anima(0);
+  }
   return g;
 }
 function costruisciMuro() {                      // strati della parete con le aperture del taglio scelto
@@ -634,7 +675,7 @@ export function sezione3D(opz = {}) {
   const arredi = new T.Group(); g.add(arredi);
   const legno = matS(0xc8a27a, { roughness: .6 }), ferro = matS(0x3a3d42, { roughness: .5, metalness: .4 });
   const tinte = [0x2f5d8a, 0xb23a48, 0x3e8e5e, 0xe0b04a, 0x6b4ea2, 0xdedede, 0x2b2b2b, 0xd2733c];
-  let nt = 0;
+  let nt = 0; Z.seduti = [];
   for (const zc of [-2.4, -6.0]) {               // due tavoli lunghi da studio, sedie, studenti, portatili e libri
     const xc = -2.7;
     arredi.add(scatola(xc - .45, xc + .45, .72, .76, zc - 1.2, zc + 1.2, legno, .6));
@@ -644,7 +685,7 @@ export function sezione3D(opz = {}) {
       arredi.add(scatola(sx - .2, sx + .2, .43, .47, zc + dz - .2, zc + dz + .2, ferro), scatola(sx + lato * .2 - .02, sx + lato * .2 + .02, .47, .9, zc + dz - .2, zc + dz + .2, ferro));
       for (const [ex, ez] of [[-.17, -.17], [.17, -.17], [-.17, .17], [.17, .17]]) arredi.add(scatola(sx + ex - .015, sx + ex + .015, 0, .43, zc + dz + ez - .015, zc + dz + ez + .015, ferro));
       if ((nt++ % 4) === 3) continue;            // qualche sedia libera
-      const p = persona(nt % 2 ? 'Male_Sitting' : 'Female_Sitting', tinte[nt % tinte.length]);
+      const p = persona(nt % 2 ? 'Male_Sitting' : 'Female_Sitting', tinte[nt % tinte.length], nt); Z.seduti.push(p);
       p.position.set(sx + lato * .02, 0, zc + dz); p.rotation.y = lato < 0 ? 0 : Math.PI; arredi.add(p);
       const lx = xc + lato * .22;                // portatile davanti allo studente
       arredi.add(scatola(lx - .12, lx + .12, .76, .78, zc + dz - .16, zc + dz + .16, matS(0x9aa1a8, { metalness: .5, roughness: .4 })));
@@ -668,7 +709,7 @@ export function sezione3D(opz = {}) {
   vaso(-.6, -7.8); vaso(-5.9, -.6);
   // persone che camminano nell'aula
   for (const [x, z0, z1, v, tipo, col] of [[-4.9, -7.6, -.9, 1.05, 'Male_Walking', 0x3e8e5e], [-1.2, -.9, -7.2, .9, 'Female_Walking', 0xb23a48]]) {
-    const p = persona(tipo, col); arredi.add(p); Z.pers.push({ p, x, z0, z1, v, t: Math.random() });
+    const p = persona(tipo, col, x < -3 ? 3 : 4); arredi.add(p); Z.pers.push({ p, x, z0, z1, v, t: Math.random() });
   }
   // esterno: marciapiede, prato, albero, panchina, lampione, un passante (si sposta col filo esterno della parete)
   const est = new T.Group(); Z.est = est; g.add(est);
@@ -683,11 +724,17 @@ export function sezione3D(opz = {}) {
   for (const z of [-6.4, -5.2]) est.add(scatola(3.35, 3.7, GE, GE + .42, z - .03, z + .03, ferro));
   const palo = asta3(ferro, .05); tra(palo, [3.0, GE, -1.6], [3.0, GE + 4.2, -1.6]); est.add(palo);
   const lan = new T.Mesh(new T.SphereGeometry(.18, 12, 8), new T.MeshBasicMaterial({ color: 0xfff4d6 })); lan.position.set(3.0, GE + 4.3, -1.6); est.add(lan);
-  const pe = persona('Female_Walking', 0x2f5d8a); est.add(pe); Z.pers.push({ p: pe, x: 1.5, z0: -8, z1: -.8, v: 1.2, t: .3, y: GE });
+  const pe = persona('Female_Walking', 0x2f5d8a, 1); est.add(pe); Z.pers.push({ p: pe, x: 1.5, z0: -8, z1: -.8, v: 1.2, t: .3, y: GE });
   // palco di vetro davanti al taglio (solo nel visore: lì si sta in piedi alla quota del pavimento interno)
   Z.palco = new T.Mesh(new T.PlaneGeometry(17, 6), new T.MeshBasicMaterial({ color: 0xbfe3f0, transparent: true, opacity: .12, depthWrite: false }));
   Z.palco.rotation.x = -Math.PI / 2; Z.palco.position.set(1.3, 0, 3); Z.palco.visible = !!opz.palco; g.add(Z.palco);
   const griglia = new T.GridHelper(17, 34, 0x9fd6ea, 0x9fd6ea); griglia.material.transparent = true; griglia.material.opacity = .18; griglia.scale.z = 6 / 17; griglia.position.set(0, .002, 0); Z.palco.add(griglia); griglia.rotation.x = Math.PI / 2;
+  // flusso di calore (17/12 sera): una freccia a chevron per zona (muro, vetro) che attraversa la parete davanti al taglio;
+  // più è grossa e veloce, più calore passa; il colore segue la temperatura (arancio caldo → azzurro freddo)
+  const forma = new T.Shape([[0, .5], [.42, 0], [0, -.5], [-.2, -.5], [.22, 0], [-.2, .5]].map(([a, b]) => new T.Vector2(a, b)));
+  const gCh = new T.ShapeGeometry(forma);
+  Z.frecce = [0, 1].map(() => { const ch = []; for (let j = 0; j < 9; j++) { const m = new T.Mesh(gCh, new T.MeshBasicMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false }));
+    m.renderOrder = 8; m.frustumCulled = false; g.add(m); ch.push(m); } return { ch, f: 0 }; });
   // calore: puntini, profilo di temperatura sul piano del taglio, etichette
   Z.pti = new T.InstancedMesh(new T.SphereGeometry(.034, 8, 6), new T.MeshBasicMaterial({ toneMapped: false }), 500);
   Z.pti.count = 0; Z.pti.frustumCulled = false; Z.pti.renderOrder = 6; g.add(Z.pti);
@@ -696,7 +743,7 @@ export function sezione3D(opz = {}) {
   Z.linea = []; for (let j = 0; j < 16; j++) { const a = asta3(bianco, .016); g.add(a); Z.linea.push(a); }
   Z.nodi = []; for (let j = 0; j < 8; j++) { const n = new T.Mesh(new T.SphereGeometry(.035, 10, 8), bianco); g.add(n); Z.nodi.push(n); }
   const filo = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, depthTest: false, toneMapped: false });
-  Z.lbT = cartello(1.9, .7); Z.lbT.userData.asta = asta3(filo, .005); Z.lbT.userData.punto = new T.Mesh(new T.SphereGeometry(.022, 10, 8), filo);
+  Z.lbT = cartello(1.9, .82); Z.lbT.userData.asta = asta3(filo, .005); Z.lbT.userData.punto = new T.Mesh(new T.SphereGeometry(.022, 10, 8), filo);
   Z.lbT.userData.asta.renderOrder = Z.lbT.userData.punto.renderOrder = 19; g.add(Z.lbT, Z.lbT.userData.asta, Z.lbT.userData.punto);
   // fascia di luce sul taglio dello strato presentato (gli strati da 1-2 cm da soli si vedrebbero poco)
   const mA = () => new T.MeshBasicMaterial({ color: 0xfff3d6, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
@@ -741,9 +788,11 @@ export function passoSezione(dt) {
   for (const w of Z.pers) {
     const Ld = Math.abs(w.z1 - w.z0); w.t += dt * w.v / Ld; const f = w.t % 2, avanti = f < 1, u = avanti ? f : 2 - f;
     const z = w.z0 + (w.z1 - w.z0) * u, dir = Math.sign(w.z1 - w.z0) * (avanti ? 1 : -1);
-    w.p.position.set(w.x, (w.y || 0) + Math.abs(Math.sin(w.t * Ld / w.v * 5.5)) * .035, z);
+    const ph = w.t * Ld / w.v * 2.75;           // un passo ogni mezzo ciclo, con il leggero sobbalzo
+    w.p.position.set(w.x, (w.y || 0) + Math.abs(Math.sin(ph)) * .03, z); w.p.userData.anima?.(ph);
     w.p.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;            // i modelli guardano +x
   }
+  Z.tA = (Z.tA || 0) + dt; for (const s of Z.seduti) s.userData.anima?.(Z.tA);
   // temperature: muro (profilo degli strati) e vetro (Ug, Rsi, Rse)
   const P = profilo(stato.cappotto), ti = P.ti, te = P.te, lo = Math.min(ti, te) - 3, hi = Math.max(ti, te) + 3;
   const Y = t => .35 + (t - lo) / (hi - lo) * 3.3, Xa = -1.5, Xb = xe + 1.9;
@@ -753,13 +802,14 @@ export function passoSezione(dt) {
   const Ug = uDi('vetro_pt'), qg = Ug * (ti - te), xg = xs[1][0] + .125;
   const pV = [[Xa, ti], [xg, ti - qg * D.strati.Rsi], [xg + .02, te + qg * D.strati.Rse], [Xb, te]];
   // profilo bianco sul piano del taglio (solo nel muro pieno)
-  const mostraL = !sez.finestra;
-  Z.linea.forEach((m, i) => { m.visible = mostraL && i < pM.length - 1; if (m.visible) tra(m, [pM[i][0], Y(pM[i][1]), .05], [pM[i + 1][0], Y(pM[i + 1][1]), .05]); });
-  Z.nodi.forEach((m, i) => { m.visible = mostraL && i < pM.length - 2; if (m.visible) m.position.set(pM[i + 1][0], Y(pM[i + 1][1]), .05); });
+  // con la finestra il taglio passa nel vetro: il profilo resta e mostra il salto di temperatura attraverso il vetro
+  const pL = sez.finestra ? pV : pM, mostraL = !PR.coda.length;
+  Z.linea.forEach((m, i) => { m.visible = mostraL && i < pL.length - 1; if (m.visible) tra(m, [pL[i][0], Y(pL[i][1]), .05], [pL[i + 1][0], Y(pL[i + 1][1]), .05]); });
+  Z.nodi.forEach((m, i) => { m.visible = mostraL && i < pL.length - 2; if (m.visible) m.position.set(pL[i + 1][0], Y(pL[i + 1][1]), .05); });
   // puntini di calore: zone (muro sotto, vetro, muro sopra) con densità proporzionale a q
   const zone = sez.finestra ? [[.12, DAV - .07, P.q, pM], [DAV + .12, ARC - .12, qg, pV], [ARC + .07, HS - .15, P.q, pM]] : [[.15, HS - .15, P.q, pM]];
   zone.forEach(([y0, y1, q], i) => {
-    Z.acc[i] += Math.abs(q) * .085 * (y1 - y0) * dt;
+    Z.acc[i] += Math.abs(q) * .045 * (y1 - y0) * dt;
     while (Z.acc[i] >= 1 && Z.part.length < 480) { Z.acc[i] -= 1; const s = Math.sign(q) || 1;
       Z.part.push({ x: s > 0 ? Xa : Xb, y: y0 + Math.random() * (y1 - y0), z: .03 + Math.random() * .03, s, zona: i, v: .5 + Math.random() * .15 }); }
   });
@@ -771,6 +821,22 @@ export function passoSezione(dt) {
     M.makeScale(f, f, f).setPosition(p.x, p.y, p.z); Z.pti.setMatrixAt(n, M);
     Z.pti.setColorAt(n, col.copy(freddo).lerp(caldo, Math.min(1, Math.max(0, (t - Math.min(ti, te)) / Math.max(1, Math.abs(ti - te)))))); n++;
   }
+  // frecce: muro (a metà altezza, o sopra la finestra) e vetro
+  const fr = sez.finestra ? [[P.q, pM, (ARC + HS) / 2], [qg, pV, (DAV + ARC) / 2]] : [[P.q, pM, 1.75]];
+  const qMax = Math.max(60, ...fr.map(([q]) => Math.abs(q))), fuoco = PR.coda.length ? .15 : 1;
+  Z.frecce.forEach((F, i) => {
+    const d = fr[i]; F.ch.forEach(m => m.visible = !!d); if (!d) return;
+    const [q, pts, y] = d, s = Math.sign(q) || 1, h = .22 + .62 * Math.min(1, Math.abs(q) / qMax);
+    F.f = (F.f + dt * (.05 + .1 * Math.abs(q) / qMax)) % 1;
+    F.ch.forEach((m, j) => {
+      const u = (F.f + j / F.ch.length) % 1, xx = s > 0 ? Xa + u * (Xb - Xa) : Xb - u * (Xb - Xa), t = lerpT(pts, xx);
+      const fade = Math.min(1, u / .12, (1 - u) / .12);
+      m.position.set(xx, y, .4); m.scale.set(s * h * .9, h, 1);
+      m.material.color.copy(freddo).lerp(caldo, Math.min(1, Math.max(0, (t - Math.min(ti, te)) / Math.max(1, Math.abs(ti - te)))));
+      m.material.opacity = .9 * fade * fuoco;
+    });
+  });
+  Z.pti.visible = !PR.coda.length;
   Z.pti.count = n; Z.pti.instanceMatrix.needsUpdate = true; if (Z.pti.instanceColor) Z.pti.instanceColor.needsUpdate = true;
   // scritte (richiesta dell'utente, 17/12 sera): nessuna fissa. Solo quando si esplodono gli strati: si separano bene
   // e si illuminano uno alla volta, dall'interno verso l'esterno, con nome e spessore scritti grandi.
@@ -788,13 +854,18 @@ function voci(quali) {                           // elementi da presentare, dall
   return v;
 }
 export const spessoreVisto = () => Z.xe || .44;     // larghezza della parete come si vede (con l'esploso)
-export function presenta(quali = 'tutto', ritardo = 0) { if (!Z.g) return; PR.coda = voci(quali); PR.t = -ritardo; }   // solo con gli strati esplosi (richiesta dell'utente)
+export function presenta(quali = 'tutto', ritardo = 0) { if (!Z.g) return; PR.coda = voci(quali); PR.tot = PR.coda.length; PR.t = -ritardo; }   // solo con gli strati esplosi (richiesta dell'utente)
 export function toccaSezione(ray) {             // tocco su uno strato (o sul vetro): nome e spessore per 2,5 s
   if (!Z.g || !sezione.esploso) return false;
   const h = ray.intersectObjects([...Z.lay], true).find(x => x.object.visible); if (!h) return false;
+  PR.tot = 1;
   if (h.object.userData.vetro) PR.coda = [{ vetro: true, dur: 2.5 }];
   else { const i = Z.lay.findIndex(l => { let o = h.object; while (o) { if (o === l) return true; o = o.parent; } return false; }); if (i < 0) return false; PR.coda = [{ i, dur: 2.5 }]; }
   PR.t = 0; return true;
+}
+function fantasma(i, o) {                        // strato reso trasparente (o < 1) mentre se ne presenta un altro
+  const m = Z.lay[i]?.userData.mat; if (!m) return;
+  const tr = o < .99; if (m.transparent !== tr) { m.transparent = tr; m.needsUpdate = true; } m.opacity = o; m.depthWrite = !tr;
 }
 function luce(i, k) {                            // lo strato i si illumina (k da 0 a 1)
   const m0 = Z.lay[i]?.userData.mat;
@@ -802,7 +873,7 @@ function luce(i, k) {                            // lo strato i si illumina (k d
 }
 function passoPresenta(dt) {
   const lb = Z.lbT, a = lb.userData.asta, p = lb.userData.punto;
-  if (Z.accesi) { Z.lay.forEach((_, i) => luce(i, 0)); Z.accesi = false; }
+  if (Z.accesi) { Z.lay.forEach((_, i) => { luce(i, 0); fantasma(i, 1); Z.lay[i].position.z = 0; }); Z.accesi = false; }
   if (!sezione.esploso) PR.coda = [];
   const v = PR.coda[0];
   if (!v) { lb.visible = a.visible = p.visible = Z.alone.visible = false; return; }
@@ -814,21 +885,29 @@ function passoPresenta(dt) {
     const Ug = uDi('vetro_pt'); xx = Z.xs[1][0] + .135;
     testo = [Ug < 2.5 ? 'Vetro basso-emissivo' : 'Vetrocamera', '4-12-4 · telaio in legno'];
     Z.lay[1].traverse(o => { if (o.userData.vetro) o.material.opacity = .3 + .45 * k; });
+    Z.lay.forEach((_, i) => fantasma(i, 1 - .7 * k)); Z.accesi = true;
   } else {
     const s = D.strati.cap[v.i], [x0, w] = Z.xs[v.i]; xx = x0 + w / 2; testo = [NOMI3[s.nome] || s.nome, `${fc(s.s, 0)} cm`]; luce(v.i, k); Z.accesi = true;
+    Z.lay.forEach((l, i) => { fantasma(i, i === v.i ? 1 : 1 - .7 * k); l.position.z = i === v.i ? .35 * k : 0; });
   }
+  const nV = PR.tot || 1, iV = nV - PR.coda.length + 1;
   const wA = v.vetro ? .06 : Math.max(.05, Z.xs[v.i][1] + .03), y0A = v.vetro ? DAV : (D.strati.cap[v.i].nuovo ? GE : -.35), y1A = v.vetro ? ARC : HS;
   Z.alone.visible = k > 0; const hA = y1A - y0A, [velo, b1, b2] = Z.alone.children;
   velo.material.opacity = .12 * k; velo.scale.set(wA, hA, 1); velo.position.set(xx, (y0A + y1A) / 2, .012);
   for (const [b, sx] of [[b1, -1], [b2, 1]]) { b.material.opacity = .95 * k; b.scale.set(.014, hA, 1); b.position.set(xx + sx * wA / 2, (y0A + y1A) / 2, .014); }
   const colS = v.vetro ? '#bfe3f0' : (STILI[D.strati.cap[v.i].nome] || ['#ccc'])[0];
-  scriviCartello(lb, [[testo[0], 1, '#f2f5f8', 600], [testo[1], 1.35, '#9fd6ea', 700]], { barra: colS });
-  const K = Math.min(sez.scala, 1.15), yy = v.vetro ? 2.25 : 2.0, xl = Z.xe / 2;   // il cartello sta al centro della parete, il filo va allo strato
+  scriviCartello(lb, [[nV > 1 ? `STRATO ${iV} DI ${nV}` : (v.vetro ? 'FINESTRA' : 'STRATO'), .55, 'rgba(235,242,248,.7)', 600], [testo[0], 1, '#ffffff', 650], [testo[1], 1.3, colS === '#ccc' ? '#9fd6ea' : '#9fd6ea', 700]], { barra: colS });
+  let K = Math.min(sez.scala, 1.15); const yy = v.vetro ? 2.25 : 2.0, xl = Z.xe / 2;
+  if (C.visore?.()) {                            // nel visore il cartello ha sempre la stessa grandezza apparente
+    const o = C.occhio?.(), w = new T.Vector3(xl, yy + .5, .35); lb.parent.localToWorld(w);
+    if (o) K = Math.min(2.4, Math.max(.7, new T.Vector3().setFromMatrixPosition(o.matrixWorld).distanceTo(w) / 2.4));
+  }   // il cartello sta al centro della parete, il filo va allo strato
   lb.scale.set(lb.userData.w * K, lb.userData.h * K, 1); lb.center.set(.5, 0);
   lb.visible = a.visible = p.visible = k > 0;
   lb.material.opacity = a.material.opacity = k;
-  lb.position.set(xl, yy + .45 * K + (1 - k) * .08, .2);
-  tra(a, [xx, yy, .05], [xl, yy + .45 * K, .2]); p.position.set(xx, yy, .05);
+  const zS = v.vetro ? .05 : .05 + .35 * k;     // lo strato selezionato esce verso chi guarda: il filo lo segue
+  lb.position.set(xl, yy + .45 * K + (1 - k) * .08, .45);
+  tra(a, [xx, yy, zS], [xl, yy + .45 * K, .45]); p.position.set(xx, yy, zS);
   if (PR.t >= dur) { PR.coda.shift(); PR.t = 0; if (v.vetro) Z.lay[1].traverse(o => { if (o.userData.vetro) o.material.opacity = .3; }); }
 }
 // riassunto per i comandi della sezione (telefono e visore)
