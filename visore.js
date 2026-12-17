@@ -9,7 +9,7 @@ let T, A, renderer, scene, camera, sessione, rif;
 const st = { fase: 'carico', modo: 'plastico', kpi: null, pagina: 'materia', ora: 15, stagione: 1, virtuale: false, ombre: true, senza: false, rotP: 0, ridotto: false, scalaMenu: +(leggiPresto('comala-menu') || 1) };
 function leggiPresto(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
 const ancora = { g: null, xr: null, chiesta: null, mat: null };
-let vera, cielo, buio, catcher, tappeto, kpiMesh, kpiDati, scheda, menu, avvisoP, guida;
+let vera, cielo, buio, catcher, tappeto, kpiMesh, kpiDati, scheda, menu, avvisoP, guida, tutP;
 const ingressi = [];                         // { i, src, ctrl, grip, mano, raggio, punto, hover, premuto, presa }
 const _v = new Array(8).fill(0).map(() => null);
 
@@ -37,6 +37,7 @@ export async function avvia(api) {
   menu = creaMenu();
   avvisoP = creaPannello(560, 120, .19); avvisoP.mesh.visible = false; scene.add(avvisoP.mesh);
   guida = creaPannello(900, 380, .42); guida.mesh.visible = false; scene.add(guida.mesh);
+  tutP = creaPannello(1100, 620, 1.2); tutP.mesh.visible = false; scene.add(tutP.mesh);   // tutorial grande, al centro della vista (17/12)
   scheda = creaPannello(620, 300, .17); scheda.mesh.visible = false; scene.add(scheda.mesh);
   buio = new T.Mesh(new T.SphereGeometry(.4, 16, 12), new T.MeshBasicMaterial({ color: 0, side: T.BackSide, transparent: true, opacity: 0, depthTest: false }));
   buio.renderOrder = 999; scene.add(buio);
@@ -289,6 +290,7 @@ function bersagli() {
   const b = [];
   if (menu.mesh.visible) b.push(menu.mesh);
   if (guida.mesh.visible) b.push(guida.mesh);
+  if (tutP.mesh.visible) b.push(tutP.mesh);
   if (scheda.mesh.visible) b.push(scheda.mesh);
   if (st.fase !== 'pronto') return b;
   const cas = A.cas, nuv = A.nuvF;
@@ -339,7 +341,7 @@ function puntaRaggio(g) {
   ray.set(o, d); ray.far = st.modo === 'vera' ? 200 : 4;
   let h = ray.intersectObjects(bersagli().flatMap(maglie), false).find(x => visibileRisalendo(x.object) &&
     !(x.object === menu.mesh && (1 - x.uv.y) * menu.ph > menu.hUsata));
-  const pannello = h && (h.object === menu.mesh || h.object === guida.mesh || h.object === scheda.mesh);
+  const pannello = h && (h.object === menu.mesh || h.object === guida.mesh || h.object === tutP.mesh || h.object === scheda.mesh);
   if (!pannello && !(h && toccabiliAttivi().some(t => risale(h.object, t.pivot)))) {
     const a = miraAssistita(o, d, h ? h.distance + .3 : 4); if (a) h = a;
   }
@@ -363,7 +365,7 @@ function seleziona(g, giu) {
   const ob = h.object;
   if (ob === menu.mesh && (1 - h.uv.y) * menu.ph < 58 && !pulsanteA(menu, h.uv)) {   // barra in alto: si trascina il menu
     st.menuFisso = true; g.presa = { tipo: 'sposta', d: h.distance }; disegnaMenu(); return; }
-  if (ob === menu.mesh || ob === guida.mesh || ob === scheda.mesh) { premiPannello(ob, h.uv, g); return; }
+  if (ob === menu.mesh || ob === guida.mesh || ob === tutP.mesh || ob === scheda.mesh) { premiPannello(ob, h.uv, g); return; }
   if (ob === kpiMesh) { mostraScheda(h); return; }
   const man = ob.userData.maniglia;                 // sfera al centro: pizzicata e alzata la mano, l'oggetto sale in verticale
   if (man?.su) { g.presa = { tipo: 'alza', o: man, y0: new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).y, a0: man.alza,
@@ -693,40 +695,77 @@ function disegnaMenu() {
   fondoDietro(P, y);
   P.tex.needsUpdate = true;
 }
-function disegnaFisica(P, y) {                  // menu essenziale (16/12 sera): stagione, interventi, isola, stratigrafia
+function disegnaFisica(P, y) {                  // menu essenziale (17/12): oggi/domani, stagione, isola, entra nella parete
   const F = A.FIS;
   if (!F?.stato.pronta) return testoA(P, 'Fisica Tecnica: caricamento dei dati…', 28, y + 6, 580, 19) + 18;
   const s = F.stato, o = F.oggetto.v, su = o?.su && !o.ricompatta; s.ir = false;
-  bottone(P, 'ft-inv', 'Inverno', 24, y, 196, 50, { on: s.stagione === 'inverno' });
-  bottone(P, 'ft-est', 'Estate', 232, y, 196, 50, { on: s.stagione === 'estate' });
-  bottone(P, 'solleva', su ? 'Rimetti' : 'Solleva', 440, y, 176, 50, { on: su });
+  bottone(P, 'ft-oggi', 'Com’è oggi', 24, y, 288, 50, { on: !F.interventi() });
+  bottone(P, 'ft-int', 'Come sarebbe domani', 328, y, 288, 50, { on: F.interventi() });
   y += 64;
-  bottone(P, 'ft-oggi', 'Com’è oggi', 24, y, 196, 50, { on: !F.interventi() });
-  bottone(P, 'ft-int', 'Con interventi', 232, y, 196, 50, { on: F.interventi() });
-  bottone(P, 'isola', st.isola ? 'Mostra tutto' : 'Isola', 440, y, 176, 50, { on: !!st.isola });
+  if (st.sez) {                                 // dentro la sezione della parete, a grandezza vera
+    bottone(P, 'ft-muro', 'Muro pieno', 24, y, 288, 50, { on: !F.sez.finestra });
+    bottone(P, 'ft-fin', 'Con finestra', 328, y, 288, 50, { on: F.sez.finestra });
+    y += 64;
+    bottone(P, 'ft-inv', 'Inverno', 24, y, 188, 50, { on: s.stagione === 'inverno' });
+    bottone(P, 'ft-est', 'Estate', 226, y, 188, 50, { on: s.stagione === 'estate' });
+    bottone(P, 'ft-esp', F.sezione.esploso ? 'Ricomponi' : 'Esplodi', 428, y, 188, 50, { on: F.sezione.esploso });
+    y += 64;
+    bottone(P, 'ft-str', 'Esci dalla parete', 24, y, 592, 50);
+    y += 68;
+    const t = F.testoSezione();
+    testo(P, t.num, 28, y + 30, 36, '#fbbf77', 700); y += 44;
+    y = testoA(P, t.cosa, 28, y + 4, 584, 18, '#f2f5f8') + 4;
+    y = testoA(P, t.conf, 28, y, 584, 16, '#9fd6ea') + 8;
+    return testoA(P, t.fonte, 28, y, 584, 13, '#8593a0') + 14;
+  }
+  bottone(P, 'ft-inv', 'Inverno', 24, y, 188, 50, { on: s.stagione === 'inverno' });
+  bottone(P, 'ft-est', 'Estate', 226, y, 188, 50, { on: s.stagione === 'estate' });
+  bottone(P, 'solleva', su ? 'Rimetti' : 'Solleva', 428, y, 188, 50, { on: su });
   y += 64;
-  bottone(P, 'ft-str', strP?.mesh.visible ? 'Chiudi la stratigrafia' : 'Stratigrafia della parete', 24, y, 404, 50, { on: !!strP?.mesh.visible });
-  bottone(P, 'ft-esp', F.sezione.esploso ? 'Ricomponi' : 'Esplodi', 440, y, 176, 50, { on: F.sezione.esploso });
+  bottone(P, 'ft-str', 'Entra nella parete', 24, y, 392, 50, { on: true });
+  bottone(P, 'isola', st.isola ? 'Mostra tutto' : 'Isola', 428, y, 188, 50, { on: !!st.isola });
   y += 66;
   y = testoA(P, F.riassunto(), 28, y, 584, 15, '#f2f5f8') + 8;
   if (s.ultimo) y = testoA(P, s.ultimo, 28, y, 584, 15, '#cfd6dd') + 8;
-  return testoA(P, 'Solo la facciata dell’area 2, ora più fredda (inverno) o più calda (estate) dell’anno tipo CTI. Con interventi: vetri basso-emissivi e cappotto 4 cm (ipotesi). Calcolo stazionario, senza sole e ponti termici. Fonte: relazione E01–E03.', 28, y, 584, 13, '#8593a0') + 14;
+  return testoA(P, 'Solo la facciata dell’area 2, ora più fredda (inverno) o più calda (estate) dell’anno tipo CTI. Domani: vetri basso-emissivi e cappotto 4 cm (ipotesi). Fonte: relazione E01–E03.', 28, y, 584, 13, '#8593a0') + 14;
 }
-// stratigrafia della parete: pannello accanto al menu, disegnato da fisica.js (come sul telefono)
-let strP = null, strT = 0, fisVisore = false;
-function stratigrafia(on) {
-  if (on && !strP) { strP = creaPannello(760, 500, .62); strP.mesh.renderOrder = 995; scene.add(strP.mesh); }
-  if (!strP) return;
-  strP.mesh.visible = on;
-  if (on) { davanti(strP, .75, .12); }
+// sezione della parete a grandezza vera (17/12): il plastico si ingrandisce verso la facciata dell'area 2, dissolvenza,
+// e si è in piedi davanti al taglio della parete (fisica.js, sezione3D), con l'aula a sinistra e l'esterno a destra
+let fisVisore = false;
+const sezV = { g: null, tuffo: null };
+function tuffo() {
+  return new Promise(ok => {
+    const F = A.FIS, m = A.mondo, cam = renderer.xr.getCamera();
+    const P = F.oggetto.v.contenuto.localToWorld(F.zona.centro.clone()), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+    sezV.tuffo = { t: 0, ok, P, testa, pos: m.position.clone(), sc: m.scale.x, Pp: m.parent.worldToLocal(P.clone()) };
+  });
 }
-function passoStrati(dt) {
-  if (!strP?.mesh.visible || !A.FIS) return;
-  if (A.st.materia !== 'fisica') { strP.mesh.visible = false; return; }
-  strT += dt; if (strT < 1 / 30) return;
-  const P = strP, x = P.ctx; fondo(P, 40);
-  x.save(); x.translate(28, 22); A.FIS.disegnaStrati(x, P.pw - 56, P.ph - 40, strT, true); x.restore();
-  P.tex.needsUpdate = true; strT = 0;
+function passoTuffo(dt) {
+  const u = sezV.tuffo; if (!u) return;
+  u.t = Math.min(1, u.t + dt / .9); const e = u.t * u.t, m = A.mondo, f = 1 + 7 * e;
+  const P2 = m.parent.worldToLocal(u.P.clone().lerp(u.testa, .5 * e));
+  m.position.copy(u.pos).sub(u.Pp).multiplyScalar(f).add(P2); m.scale.setScalar(u.sc * f);
+  if (u.t >= 1) { sezV.tuffo = null; u.ok(u); }
+}
+async function entraSezione(on) {
+  const F = A.FIS; if (!F?.stato.pronta || on === !!st.sez) return;
+  let u = null;
+  if (on) { isola(false); if (st.modo === 'vera') await vaiVera(false); u = await tuffo(); }
+  await dissolvenza(async () => {
+    if (on) {
+      A.mondo.position.copy(u.pos); A.mondo.scale.setScalar(u.sc); A.mondo.visible = false;
+      sezV.g ??= new T.Group(); scene.add(sezV.g); sezV.g.add(F.sezione3D({ palco: true })); F.sez.scala = 1;
+      const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
+      const fw = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); fw.y = 0; fw.normalize();
+      const th = Math.atan2(-fw.x, -fw.z), V = new T.Vector3(-.3, 0, 2.7).applyAxisAngle(new T.Vector3(0, 1, 0), th);
+      sezV.g.rotation.set(0, th, 0); sezV.g.position.set(testa.x - V.x, 0, testa.z - V.z);
+      st.sez = true;
+    } else {
+      sezV.g.remove(F.sezione3D()); scene.remove(sezV.g); A.mondo.visible = true; st.sez = false;
+    }
+    menu.posato = false;
+  }, .35);
+  disegnaMenu();
 }
 function rigaSollevato(P, y, cosa) {             // come sul telefono: isola l'oggetto, giralo (anche col gesto)
   bottone(P, 'isola', st.isola ? 'Mostra il plastico' : 'Isola ' + cosa, 24, y, 288, 50, { on: !!st.isola });
@@ -765,6 +804,7 @@ function trascinaCursore(presa, uv) {
 }
 function premiPannello(mesh, uv, g, poke = false) {
   if (mesh === guida.mesh) { const id = pulsanteA(guida, uv); if (id) azioneGuida(id); return; }
+  if (mesh === tutP.mesh) { const id = pulsanteA(tutP, uv); if (id) azioneGuida(id); return; }
   if (mesh === scheda.mesh) { scheda.mesh.visible = false; return; }
   const z = zonaA(menu, uv); if (!z) return;
   vibra();
@@ -780,9 +820,10 @@ function premiPannello(mesh, uv, g, poke = false) {
     else if (k === 'pers') { s.persiane = !s.persiane; F.cambia(); }
     else if (k === 'capp') { s.cappotto = !s.cappotto; F.cambia(); }
     else if (k === 'ir') { s.ir = !s.ir; F.cambia(); }
-    else if (k === 'oggi' || k === 'int') F.interventi(k === 'int');
-    else if (k === 'str') stratigrafia(!strP?.mesh.visible);
-    else if (k === 'esp') F.sezione.esploso = !F.sezione.esploso;
+    else if (k === 'oggi' || k === 'int') { const n = k === 'int' && !F.interventi(); F.interventi(k === 'int'); if (n && st.sez && F.sezione.esploso) F.presenta('nuovi', .8); }
+    else if (k === 'str') entraSezione(!st.sez);
+    else if (k === 'muro' || k === 'fin') { const n = k === 'fin' && !F.sez.finestra; F.sez.finestra = k === 'fin'; if (n && F.sezione.esploso) F.presenta('finestra', .2); }
+    else if (k === 'esp') { F.sezione.esploso = !F.sezione.esploso; if (F.sezione.esploso && st.sez) F.presenta('tutto', .9); }
     else if (k === 'flu') { s.flussi = !s.flussi; F.cambia(); }
     else if (k === 'play') F.suona();
     else if (k === 'gm' || k === 'gp') { s.giorno = (s.giorno + (k === 'gp' ? 1 : 364)) % 365; F.cambia(); }
@@ -828,7 +869,7 @@ function passoMenu(dt) {
   const cam = renderer.xr.getCamera(), testa = new T.Vector3().setFromMatrixPosition(cam.matrixWorld);
   if (testa.lengthSq() < 1e-6) return;
   let voluto;
-  if (st.modo === 'vera') {                         // vista 1:1: in basso a destra, senza coprire la facciata
+  if (st.modo === 'vera' || st.sez) {               // vista 1:1 e sezione: in basso a destra, senza coprire la vista
     const f = new T.Vector3(0, 0, -1).applyQuaternion(cam.quaternion); f.y = 0; f.normalize();
     voluto = testa.clone().addScaledVector(f, .55).addScaledVector(new T.Vector3(-f.z, 0, f.x), .32); voluto.y = testa.y - .12;
   } else {
@@ -865,7 +906,7 @@ function segui(P, dist, giu, dt) {
   P.mesh.lookAt(testa);
 }
 function mostraGuida(tipo, nota = '') {
-  tut.on = false;                                    // l'aggancio ha la precedenza sul tutorial
+  tut.on = false; tutP.mesh.visible = false;       // l'aggancio ha la precedenza sul tutorial
   const P = guida; fondo(P, 34); guida.tipo = tipo;
   const titolo = { angolo1: 'Aggancia il modello al plastico · 1 di 2', angolo2: 'Aggancia il modello al plastico · 2 di 2', controllo: 'Il modello coincide con il plastico?',
     ripresa: st.senza ? 'Plastico virtuale già posato' : 'Modello già agganciato', posa: 'Plastico virtuale', controlloV: 'Il plastico virtuale va bene qui?' }[tipo];
@@ -895,47 +936,47 @@ function azioneGuida(id) {
   if (id === 'stampato') iniziaAllineamento();
   if (id === 'davanti') davantiAMe();
 }
-// ------------------------------------------------------------------ mini tutorial (17/12): 5 schede animate, circa 25 s
-// Parte da solo la prima volta che il modello è pronto; si rivede dalle impostazioni («Rivedi il tutorial»).
+// ------------------------------------------------------------------ tutorial (17/12, rivisto la sera): 4 schede animate, ~34 s
+// Grande, al centro della vista, alla prima apertura; generico (materie, pizzico, girare e sollevare, guardare da
+// vicino). Si rivede dalle impostazioni («Rivedi il tutorial»).
 const TUT = [
-  ['Benvenuto in COMALA', 'Il plastico è diviso in quattro materie: Geomatica, Modellazione, Informatica e Fisica Tecnica. Le scegli dal menu accanto al plastico.'],
-  ['Indica e pizzica', 'Punta la mano (o il controller) su un pulsante e unisci pollice e indice per premerlo. Il menu si trascina dalla barra in alto.'],
-  ['Solleva e gira', 'Pizzica la caserma per sollevarla. Tienila pizzicata e muovi la mano a destra o a sinistra per girarla, oppure girale intorno a piedi.'],
-  ['Portala all’altezza degli occhi', 'Al centro dell’oggetto sollevato c’è una sfera: pizzicala e alza la mano. Con «Isola» resta solo l’oggetto, più grande.'],
-  ['Entra nella facciata', 'Con «Facciata 1:1» sei davanti alla caserma a grandezza vera, tra i tavolini del cortile. «Torna al plastico» per uscire.']];
-const DUR_T = 5.2;
+  ['Benvenuto in COMALA', 'Questo è il plastico dell’area COMALA. È diviso in quattro materie: ognuna approfondisce le esercitazioni fatte durante l’anno.'],
+  ['Indica e pizzica', 'Punta la mano (o il controller) su un pulsante e unisci pollice e indice per premerlo. Così scegli la materia e usi i comandi del menu.'],
+  ['Gira e solleva', 'Cammina intorno al plastico per guardarlo da ogni lato. Pizzica un edificio per sollevarlo e, tenendolo pizzicato, muovi la mano per ruotarlo.'],
+  ['Guarda da vicino', 'Ogni materia ha i suoi comandi: isola un oggetto, portalo all’altezza degli occhi o entra a grandezza vera. Buona visita!']];
+const DUR_T = 8.5;
 const tut = { on: false, i: 0, t: 0, r: 0 };
 function avviaTutorial(ritardo = 0) {             // il ritardo lascia finire la scheda animata della materia
-  tut.on = true; tut.i = 0; tut.t = -ritardo; guida.tipo = 'tutorial'; guida.posata = false;
-  if (!ritardo) { guida.mesh.visible = true; disegnaTutorial(); }
+  tut.on = true; tut.i = 0; tut.t = -ritardo; tutP.posata = false; guida.mesh.visible = false;
+  if (!ritardo) { tutP.mesh.visible = true; disegnaTutorial(); }
 }
-function chiudiTutorial() { tut.on = false; guida.mesh.visible = false; scrivi('comala-tutorial', '1'); avviso('Il menu è accanto al plastico: indica e pizzica'); }
+function chiudiTutorial() { tut.on = false; tutP.mesh.visible = false; scrivi('comala-tutorial', '1'); avviso('Il menu è accanto al plastico: indica e pizzica'); }
 function passoTutorial(dt) {
   if (!tut.on) return;
-  if (st.fase !== 'pronto') { tut.on = false; return; }
-  if (tut.t < 0) { tut.t += dt; if (tut.t >= 0) { tut.t = 0; guida.posata = false; guida.mesh.visible = true; disegnaTutorial(); } return; }
+  if (st.fase !== 'pronto') { tut.on = false; tutP.mesh.visible = false; return; }
+  if (tut.t < 0) { tut.t += dt; if (tut.t >= 0) { tut.t = 0; tutP.posata = false; tutP.mesh.visible = true; disegnaTutorial(); } return; }
   tut.t += dt; tut.r += dt;
   if (tut.t > DUR_T) { if (tut.i < TUT.length - 1) { tut.i++; tut.t = 0; } else tut.t = DUR_T; }
   if (tut.r > 1 / 30) { tut.r = 0; disegnaTutorial(); }
 }
 function disegnaTutorial() {
-  const P = guida, x = P.ctx; fondo(P, 34);
-  const [tit, corpo] = TUT[tut.i], k = Math.min(1, tut.t / .45), ap = 1 - Math.pow(1 - k, 3);
-  // disegno animato a sinistra
-  x.save(); x.beginPath(); rett(x, 24, 24, 300, 300, 26); x.clip();
-  x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(24, 24, 300, 300);
-  x.globalAlpha = ap; x.translate(174, 174); disegnoTut(x, tut.i, tut.t); x.restore();
+  const P = tutP, x = P.ctx; fondo(P, 44);
+  const [tit, corpo] = TUT[tut.i], k = Math.min(1, tut.t / .7), ap = 1 - Math.pow(1 - k, 3);
+  // disegno animato a sinistra (figure da ~240 px ingrandite 1,9 volte)
+  x.save(); x.beginPath(); rett(x, 36, 36, 500, 548, 34); x.clip();
+  x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(36, 36, 500, 548);
+  x.globalAlpha = ap; x.translate(286, 316); x.scale(1.9, 1.9); disegnoTut(x, tut.i === 3 ? 4 : tut.i, tut.t); x.restore();
   // testo a destra (entra scorrendo)
-  x.save(); x.globalAlpha = ap; x.translate((1 - ap) * 24, 0);
-  testo(P, `${tut.i + 1} di ${TUT.length}`, 352, 46, 18, '#5ee7ff', 600);
-  testo(P, tit, 352, 82, 30, '#e8edf2', 600);
-  testoA(P, corpo, 352, 112, 520, 22);
+  x.save(); x.globalAlpha = ap; x.translate((1 - ap) * 30, 0);
+  testo(P, `${tut.i + 1} di ${TUT.length}`, 576, 84, 24, '#5ee7ff', 600);
+  testo(P, tit, 576, 140, 44, '#e8edf2', 600);
+  testoA(P, corpo, 576, 186, 488, 29);
   x.restore();
   // avanzamento: un trattino per scheda, quello attuale si riempie
-  TUT.forEach((_, j) => { const a0 = 352 + j * 62, w = 54; x.fillStyle = 'rgba(255,255,255,.18)'; rett(x, a0, 262, w, 6, 3); x.fill();
-    const f = j < tut.i ? 1 : j > tut.i ? 0 : Math.min(1, tut.t / DUR_T); if (f > 0) { x.fillStyle = '#5ee7ff'; rett(x, a0, 262, Math.max(6, w * f), 6, 3); x.fill(); } });
-  bottone(P, 'tut-salta', 'Salta', 352, 296, 170, 54, { piccolo: true });
-  bottone(P, 'tut-avanti', tut.i === TUT.length - 1 ? 'Inizia' : 'Avanti', 538, 296, 200, 54, { on: true, piccolo: true });
+  TUT.forEach((_, j) => { const a0 = 576 + j * 124, w = 112; x.fillStyle = 'rgba(255,255,255,.18)'; rett(x, a0, 470, w, 8, 4); x.fill();
+    const f = j < tut.i ? 1 : j > tut.i ? 0 : Math.min(1, tut.t / DUR_T); if (f > 0) { x.fillStyle = '#5ee7ff'; rett(x, a0, 470, Math.max(8, w * f), 8, 4); x.fill(); } });
+  bottone(P, 'tut-salta', 'Salta', 576, 506, 200, 70);
+  bottone(P, 'tut-avanti', tut.i === TUT.length - 1 ? 'Inizia' : 'Avanti', 792, 506, 272, 70, { on: true });
   P.tex.needsUpdate = true;
 }
 function disegnoTut(x, i, t) {                     // figure semplici, centrate in (0, 0), circa 240 px
@@ -951,10 +992,11 @@ function disegnoTut(x, i, t) {                     // figure semplici, centrate 
   if (i === 0) {                                     // plastico e le quattro materie che compaiono una dopo l'altra
     lastra(70, 230, 84); blocco(0, 66, 30, .5, 'rgba(232,237,242,.9)');
     [['geomatica', 'Geomatica'], ['modellazione', 'Modellazione'], ['informatica', 'Informatica'], ['fisica', 'Fisica Tecnica']].forEach(([m, nome], j) => {
-      const k = THREEclamp((t - .3 - j * .5) / .4, 0, 1); if (!k) return;
-      const px = j % 2 ? 66 : -66, py = (j < 2 ? -104 : -56) + (1 - k) * 14; x.globalAlpha = k;
+      const k = THREEclamp((t - .4 - j * .9) / .5, 0, 1); if (!k) return;
+      const px = j % 2 ? 66 : -66, py = (j < 2 ? -122 : -50) + (1 - k) * 14; x.globalAlpha = k;
       x.fillStyle = MAT[m]; rett(x, px - 62, py - 18, 124, 36, 18); x.fill();
-      x.fillStyle = '#fff'; x.font = '600 15px "IBM Plex Sans", system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(nome, px, py + 1); x.globalAlpha = 1;
+      x.fillStyle = '#fff'; x.font = '600 15px "IBM Plex Sans", system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(nome, px, py + 1);
+      x.fillStyle = 'rgba(232,237,242,.85)'; x.font = '400 11px "IBM Plex Sans", system-ui'; x.fillText(['nuvole di punti', 'caserma e KPI', 'persone e colonnine', 'calore della facciata'][j], px, py + 28); x.globalAlpha = 1;
     });
   } else if (i === 1) {                              // raggio dalla mano a un pulsante, pizzico ogni 1,6 s
     const f = (t % 1.6) / 1.6, chiusa = f > .45 && f < .7;
@@ -1243,8 +1285,10 @@ function fotogramma(t, frame) {
       if (st.fase === 'allinea' || st.fase === 'posa') passoAllineamento(dt);
       passoMira(frame);
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
+      if (tutP.mesh.visible) segui(tutP, 1.05, .04, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
-      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); passoStrati(dt); passoTutorial(dt); if (frame) regolaFoveazione(dt);
+      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); passoTuffo(dt); passoTutorial(dt);
+      if (st.sez) { if (A.st.materia !== 'fisica') entraSezione(false); else A.FIS.passoSezione(dt); } if (frame) regolaFoveazione(dt);
       if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; alleggerisciNuvole(); }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
       if (A.INF && !infVisore) { infVisore = true;
@@ -1267,5 +1311,5 @@ function leggi(k) { try { return localStorage.getItem(k) || ''; } catch (e) { re
 function scrivi(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
 
 // per le prove con l'emulatore (nessun effetto sul visore)
-export const prova = { st, tut, avviaTutorial, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
+export const prova = { st, tut, avviaTutorial, entraSezione, get tutP() { return tutP; }, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
   get menu() { return menu; }, get guida() { return guida; }, get A() { return A; }, sferaDi, get alone() { return alone; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };

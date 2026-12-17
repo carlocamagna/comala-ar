@@ -486,3 +486,361 @@ export function disegnaStrati(x, W, H, dt, suFondo) {
   y += 2;
   nL.forEach(r => { y += ln; x.fillText(r, 0, y); });
 }
+
+// ------------------------------------------------------------------ sezione 3D della parete (17/12/2026)
+// Richiesta dell'utente: «entrare» nella facciata e mettersi in sezione. A sinistra l'interno (inventato: un'aula studio
+// con tavoli, studenti seduti e persone che camminano), a destra l'esterno; in mezzo la parete MLP01 tagliata, con gli
+// strati in scala vera. Il taglio passa nel muro pieno oppure in una finestra (vetrocamera 4-12-4, telaio in legno).
+// I puntini del calore vanno dal caldo al freddo e sono tanto più fitti quanto più alto è q. Spessori, λ, U e
+// temperature: dati/fisica.json (E02, E03); stanza ed esterno sono scenografia, senza misure dichiarate.
+// Unità: metri. x attraverso la parete (faccia interna in x = 0, esterno verso +x), y in alto (pavimento interno 0),
+// il taglio è il piano z = 0 e la stanza va verso -z.
+export const sez = { finestra: false, scala: 1 };   // scala: etichette più grandi sul telefono in verticale
+const Z = { g: null, lay: [], esp: 0, cap: 0, fin: null, part: [], acc: [0, 0, 0], pers: [], testi: {}, stag: '', nuovo: true };
+const HT = 4.4, HS = 4.0, BOT = -1.2, GE = -0.29, LZ = 8.5, XI = -6.6, DAV = .95, ARC = 2.85, FIN = [-1.35, 0], FIN2 = [-5.1, -3.75];
+function trama3(tipo, col) {                     // texture ripetibile di un materiale (1 ripetizione = k metri)
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  x.fillStyle = col; x.fillRect(0, 0, 256, 256);
+  if (tipo === 'mattoni') {                      // corsi di 5,5 cm + giunto 1 cm, mattoni da 25 cm (8 corsi in 52 cm)
+    const h = 256 / 8, w = 128;
+    for (let r = 0; r < 8; r++) for (let j = -1; j < 3; j++) {
+      const x0 = j * w + (r % 2 ? w / 2 : 0); x.fillStyle = `hsl(${14 + ((r * 7 + j * 13) % 9) - 4}, ${52 + ((r * 5 + j * 3) % 12)}%, ${38 + ((r * 11 + j * 17) % 10)}%)`;
+      x.fillRect(x0 + 2.5, r * h + 2.5, w - 5, h - 5);
+    }
+  } else if (tipo === 'onde') {
+    x.strokeStyle = 'rgba(150,100,0,.55)'; x.lineWidth = 3;
+    for (let y = 8; y < 256; y += 22) { x.beginPath(); for (let xx = 0; xx <= 256; xx += 4) x.lineTo(xx, y + 7 * Math.sin(xx / 256 * Math.PI * 4)); x.stroke(); }
+  } else if (tipo === 'terra') {
+    for (let i = 0; i < 900; i++) { x.fillStyle = `rgba(${i % 3 ? '60,40,25' : '170,140,100'},.35)`; x.fillRect((i * 73.3) % 256, (i * 151.7) % 256, 3, 3); }
+  } else {
+    for (let i = 0; i < 1400; i++) { x.fillStyle = i % 2 ? 'rgba(0,0,0,.07)' : 'rgba(255,255,255,.12)'; x.fillRect((i * 97.13) % 256, (i * 57.71 + i * .37) % 256, 2, 2); }
+  }
+  const t = new T.CanvasTexture(c); t.wrapS = t.wrapT = T.RepeatWrapping; t.colorSpace = T.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+function scatola(x0, x1, y0, y1, z0, z1, mat, k = 1) {     // parallelepipedo con UV in metri (k metri per ripetizione)
+  const g = new T.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+  const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) {
+    const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i));
+    uv.setXY(i, (ax > .5 ? p.getZ(i) : p.getX(i)) / k, (ay > .5 ? p.getZ(i) : p.getY(i)) / k);
+  }
+  return new T.Mesh(g, mat);
+}
+const matS = (color, o = {}) => new T.MeshStandardMaterial({ color, roughness: .85, ...o });
+function cartello(w, h = w / 4) {                // etichetta sempre rivolta a chi guarda, testo su canvas
+  const c = document.createElement('canvas'); c.width = 768; c.height = Math.round(768 * h / w);
+  const tex = new T.CanvasTexture(c); tex.colorSpace = T.SRGBColorSpace;
+  const s = new T.Sprite(new T.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  s.scale.set(w, h, 1); s.renderOrder = 20; s.userData = { c, tex, testo: '', w, h };
+  return s;
+}
+function scriviCartello(s, righe, stile = {}) {   // righe: [[testo, dimensione relativa, colore, peso]]; stile.pallino: colore dello strato
+  const k = JSON.stringify([righe, stile]); if (s.userData.testo === k) return; s.userData.testo = k;
+  const { c, tex } = s.userData, x = c.getContext('2d'), W = c.width, H = c.height;
+  x.clearRect(0, 0, W, H);
+  const r = Math.min(H / 2 - 3, 46), forma = () => { x.beginPath(); x.roundRect ? x.roundRect(3, 3, W - 6, H - 6, r) : x.rect(3, 3, W - 6, H - 6); };
+  // vetro «liquid glass», come i pannelli del visore: velato, riflesso in alto, bordo chiaro
+  x.save(); forma(); x.clip();
+  x.fillStyle = 'rgba(18,22,30,.62)'; x.fillRect(0, 0, W, H);
+  const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(255,255,255,.26)'); g.addColorStop(.45, 'rgba(255,255,255,.06)'); g.addColorStop(1, 'rgba(255,255,255,.14)');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const sp = x.createLinearGradient(0, 0, 0, H * .3); sp.addColorStop(0, 'rgba(255,255,255,.5)'); sp.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = sp; x.fillRect(r * .6, 0, W - r * 1.2, H * .3); x.restore();
+  forma(); x.strokeStyle = 'rgba(255,255,255,.42)'; x.lineWidth = 3; x.stroke();
+  const font = (p, px) => `${p || 600} ${px}px "IBM Plex Sans", system-ui, sans-serif`;
+  if (stile.pallino) {                           // una riga: pallino, nome in grassetto, spessore in chiaro
+    const [nome, cm] = righe, R = H * .17, x0 = H * .42;
+    x.fillStyle = stile.pallino; x.beginPath(); x.arc(x0, H / 2, R, 0, 7); x.fill(); x.strokeStyle = 'rgba(0,0,0,.35)'; x.lineWidth = 2; x.stroke();
+    let px = Math.round(H * .44); const largo = () => { x.font = font(600, px); const a = x.measureText(nome).width; x.font = font(400, px); return a + px * .5 + x.measureText(cm).width; };
+    while (px > 10 && largo() > W - x0 - R - H * .55) px -= 2;
+    x.textBaseline = 'middle'; x.textAlign = 'left'; let xx = x0 + R + H * .2;
+    x.font = font(600, px); x.fillStyle = '#f2f5f8'; x.fillText(nome, xx, H / 2 + 1); xx += x.measureText(nome).width + px * .5;
+    x.font = font(400, px); x.fillStyle = '#9fd6ea'; x.fillText(cm, xx, H / 2 + 1);
+  } else {
+    if (stile.barra) { x.fillStyle = stile.barra; x.beginPath(); x.roundRect ? x.roundRect(H * .1, H * .2, H * .07, H * .6, H * .035) : x.rect(H * .1, H * .2, H * .07, H * .6); x.fill(); }   // colore del materiale
+    const tot = righe.reduce((a, [, d]) => a + d, 0), u = (H * .8) / tot; let y = H * .1;
+    x.textAlign = 'center'; x.textBaseline = 'top';
+    for (const [t, d, col, peso] of righe) {
+      let px = Math.round(u * d * .86); x.font = font(peso, px);
+      while (px > 10 && x.measureText(t).width > W * .88) { px -= 2; x.font = font(peso, px); }   // il testo sta nel cartello
+      x.fillStyle = col || '#f2f5f8'; x.fillText(t, W / 2, y + (u * d * .86 - px) / 2); y += u * d; }
+  }
+  tex.needsUpdate = true;
+}
+function asta3(mat, r = .012) { const m = new T.Mesh(new T.CylinderGeometry(r, r, 1, 8), mat); m.userData.asta = true; return m; }
+function tra(m, a, b) {                          // cilindro unitario steso tra due punti
+  const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], L = Math.hypot(dx, dy, dz) || 1e-4;
+  m.position.set((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); m.scale.set(1, L, 1);
+  m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(dx / L, dy / L, dz / L));
+}
+function persona(tipo, maglia) {                 // modelli CC0 (Quaternius) del plastico; in mancanza una sagoma semplice
+  const m = C.CC?.[tipo], g = new T.Group();
+  if (m) { g.add(new T.Mesh(m.carr, matS(maglia)), new T.Mesh(m.det, new T.MeshStandardMaterial({ vertexColors: true, roughness: .8 }))); }
+  else { const b = new T.Mesh(new T.CapsuleGeometry(.2, tipo.includes('Sitting') ? .5 : 1.1, 4, 8), matS(maglia)); b.position.y = tipo.includes('Sitting') ? .8 : .95; g.add(b); }
+  return g;
+}
+function costruisciMuro() {                      // strati della parete con le aperture del taglio scelto
+  const L = D.strati.cap, aperture = sez.finestra ? [FIN, FIN2] : [FIN2];
+  const mats = {
+    'Intonaco interno': matS(0xefe4cf, { map: trama3('punti', '#efe4cf') }), 'Mattoni pieni': matS(0xffffff, { map: trama3('mattoni', '#d8cbb5') }),
+    'Intonaco esterno': matS(0xffffff, { map: trama3('punti', '#d9cdb5') }), 'Isolante (cappotto)': matS(0xffffff, { map: trama3('onde', '#f3d36b') }),
+    'Intonaco nuovo': matS(0xffffff, { map: trama3('punti', '#e6ddcb') }) };
+  L.forEach((s, i) => {
+    const g = Z.lay[i]; g.clear(); const w = s.s / 100, mt = mats[s.nome], k = s.nome === 'Mattoni pieni' ? .52 : .5; g.userData.mat = mt;
+    const y0 = s.nuovo ? GE : BOT;
+    const seg = []; let z = -LZ;
+    for (const [a, b] of aperture.slice().sort((p, q) => p[0] - q[0])) { seg.push([z, a, false]); seg.push([a, b, true]); z = b; }
+    if (z < 0) seg.push([z, 0, false]);
+    for (const [a, b, ap] of seg) {
+      if (b - a < 1e-3) continue;
+      if (!ap) g.add(scatola(0, w, y0, HT, a, b, mt, k));
+      else { g.add(scatola(0, w, y0, DAV, a, b, mt, k)); g.add(scatola(0, w, ARC, HT, a, b, mt, k)); }
+    }
+    if (s.nome === 'Mattoni pieni') {             // serramenti nelle aperture (dentro lo spessore dei mattoni)
+      const legno = matS(0x7a4a2a, { roughness: .7 }), vetro = new T.MeshStandardMaterial({ color: 0xbfe3f0, transparent: true, opacity: .3, roughness: .05, metalness: .1, depthWrite: false });
+      const pietra = matS(0xd9d4c8);
+      for (const [a, b] of aperture) {
+        const taglio = b === 0;
+        g.add(scatola(.10, .17, DAV, DAV + .08, a, b, legno), scatola(.10, .17, ARC - .08, ARC, a, b, legno));
+        g.add(scatola(.10, .17, DAV, ARC, a, a + .08, legno)); if (!taglio) g.add(scatola(.10, .17, DAV, ARC, b - .08, b, legno));
+        for (const xv of [.125, .141]) { const v = scatola(xv, xv + .004, DAV + .08, ARC - .08, a + .08, taglio ? b : b - .08, vetro); v.renderOrder = 2; v.userData.vetro = true; g.add(v); }
+        g.add(scatola(.17, .44, DAV - .05, DAV, a - .03, b + (taglio ? 0 : .03), pietra));         // davanzale esterno in pietra
+        g.add(scatola(-.03, .10, DAV - .03, DAV, a, b, matS(0xb89470)));                           // davanzale interno in legno
+      }
+    }
+  });
+  Z.fin = sez.finestra;
+}
+export function sezione3D(opz = {}) {
+  if (Z.g) { Z.palco && (Z.palco.visible = !!opz.palco); return Z.g; }
+  const g = new T.Group(); g.name = 'sezione-parete'; Z.g = g;
+  // cielo e terreno lontano
+  const cg = new T.SphereGeometry(70, 32, 16), cc = []; const p = cg.attributes.position;
+  for (let i = 0; i < p.count; i++) cc.push(0, 0, 0);
+  cg.setAttribute('color', new T.Float32BufferAttribute(cc, 3));
+  Z.cielo = new T.Mesh(cg, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide, fog: false, depthWrite: false })); Z.cielo.renderOrder = -10; g.add(Z.cielo);
+  const prato = new T.Mesh(new T.CircleGeometry(65, 48, 0, Math.PI), matS(0x7d9358)); prato.rotation.x = Math.PI / 2; prato.position.y = GE - .01; Z.prato = prato; g.add(prato);
+  // strati della parete
+  D.strati.cap.forEach(() => { const l = new T.Group(); Z.lay.push(l); g.add(l); });
+  costruisciMuro();
+  // interno (inventato): pavimento, soffitto, pareti di fondo, terra sotto
+  const taglio = matS(0x4d4741), terra = matS(0xffffff, { map: trama3('terra', '#7a6450') });
+  const pav = scatola(XI, 0, -.35, 0, -LZ, 0, [taglio, taglio, matS(0xcdbfa9, { map: trama3('punti', '#cdbfa9') }), taglio, taglio, taglio], .8);
+  pav.material = [taglio, taglio, matS(0xffffff, { map: trama3('punti', '#cdbfa9') }), taglio, taglio, taglio]; g.add(pav);
+  g.add(scatola(XI, 0, BOT, -.35, -LZ, 0, terra, 1.2));
+  const sof = scatola(XI, 0, HS, HT, -LZ, 0, matS(0xf2eee6)); sof.material = [taglio, taglio, taglio, matS(0xf4f1ea), taglio, taglio]; g.add(sof);
+  g.add(scatola(XI - .25, XI, BOT, HT, -LZ, 0, matS(0xece6da)), scatola(XI, 0, 0, HS, -LZ - .25, -LZ, matS(0xe9e2d4)));
+  const arredi = new T.Group(); g.add(arredi);
+  const legno = matS(0xc8a27a, { roughness: .6 }), ferro = matS(0x3a3d42, { roughness: .5, metalness: .4 });
+  const tinte = [0x2f5d8a, 0xb23a48, 0x3e8e5e, 0xe0b04a, 0x6b4ea2, 0xdedede, 0x2b2b2b, 0xd2733c];
+  let nt = 0;
+  for (const zc of [-2.4, -6.0]) {               // due tavoli lunghi da studio, sedie, studenti, portatili e libri
+    const xc = -2.7;
+    arredi.add(scatola(xc - .45, xc + .45, .72, .76, zc - 1.2, zc + 1.2, legno, .6));
+    for (const [dx, dz] of [[-.4, -1.1], [.4, -1.1], [-.4, 1.1], [.4, 1.1]]) arredi.add(scatola(xc + dx - .025, xc + dx + .025, 0, .72, zc + dz - .025, zc + dz + .025, ferro));
+    for (const lato of [-1, 1]) for (const dz of [-.65, .65]) {
+      const sx = xc + lato * .78;
+      arredi.add(scatola(sx - .2, sx + .2, .43, .47, zc + dz - .2, zc + dz + .2, ferro), scatola(sx + lato * .2 - .02, sx + lato * .2 + .02, .47, .9, zc + dz - .2, zc + dz + .2, ferro));
+      for (const [ex, ez] of [[-.17, -.17], [.17, -.17], [-.17, .17], [.17, .17]]) arredi.add(scatola(sx + ex - .015, sx + ex + .015, 0, .43, zc + dz + ez - .015, zc + dz + ez + .015, ferro));
+      if ((nt++ % 4) === 3) continue;            // qualche sedia libera
+      const p = persona(nt % 2 ? 'Male_Sitting' : 'Female_Sitting', tinte[nt % tinte.length]);
+      p.position.set(sx + lato * .02, 0, zc + dz); p.rotation.y = lato < 0 ? 0 : Math.PI; arredi.add(p);
+      const lx = xc + lato * .22;                // portatile davanti allo studente
+      arredi.add(scatola(lx - .12, lx + .12, .76, .78, zc + dz - .16, zc + dz + .16, matS(0x9aa1a8, { metalness: .5, roughness: .4 })));
+      const sch = new T.Mesh(new T.PlaneGeometry(.3, .2), new T.MeshBasicMaterial({ color: 0xcfe6ff, side: T.DoubleSide }));
+      sch.position.set(lx - lato * .11, .88, zc + dz); sch.rotation.set(0, lato < 0 ? -Math.PI / 2 : Math.PI / 2, 0); sch.rotateX(-.25); arredi.add(sch);
+    }
+    for (let j = 0; j < 3; j++) arredi.add(scatola(xc - .08 + j * .02, xc + .1 + j * .02, .76 + j * .03, .79 + j * .03, zc + .05, zc + .32, matS([0xb02a2a, 0x2b3d5e, 0x4c6b45][j])));
+    const lamp = new T.Mesh(new T.CylinderGeometry(.12, .32, .22, 20, 1, true), matS(0x2b2b2b, { side: T.DoubleSide }));
+    lamp.position.set(xc, 2.6, zc); arredi.add(lamp);
+    const luce = new T.Mesh(new T.CircleGeometry(.3, 20), new T.MeshBasicMaterial({ color: 0xffe2b0 })); luce.rotation.x = Math.PI / 2; luce.position.set(xc, 2.5, zc); arredi.add(luce);
+    const filo = asta3(ferro, .006); tra(filo, [xc, 2.7, zc], [xc, HS, zc]); arredi.add(filo);
+    const pl = new T.PointLight(0xffd9a8, 5, 9, 1.6); pl.position.set(xc, 2.3, zc); arredi.add(pl);
+  }
+  for (let j = 0; j < 4; j++) {                  // libreria contro la parete di fondo
+    const z0 = -7.6 + j * 1.05;
+    arredi.add(scatola(XI, XI + .38, 0, 2.2, z0, z0 + 1, matS(0x6b4a2b)));
+    for (let r = 0; r < 4; r++) for (let b = 0; b < 9; b++) arredi.add(scatola(XI + .38, XI + .4, .15 + r * .52, .15 + r * .52 + .3 + ((b * 7 + r) % 3) * .04, z0 + .06 + b * .1, z0 + .14 + b * .1, matS(tinte[(b + r * 3) % tinte.length])));
+  }
+  const vaso = (x, z) => { arredi.add(scatola(x - .18, x + .18, 0, .4, z - .18, z + .18, matS(0xb4643c)));
+    const f = new T.Mesh(new T.IcosahedronGeometry(.45, 1), matS(0x4f7a3a, { flatShading: true })); f.position.set(x, .85, z); arredi.add(f); };
+  vaso(-.6, -7.8); vaso(-5.9, -.6);
+  // persone che camminano nell'aula
+  for (const [x, z0, z1, v, tipo, col] of [[-4.9, -7.6, -.9, 1.05, 'Male_Walking', 0x3e8e5e], [-1.2, -.9, -7.2, .9, 'Female_Walking', 0xb23a48]]) {
+    const p = persona(tipo, col); arredi.add(p); Z.pers.push({ p, x, z0, z1, v, t: Math.random() });
+  }
+  // esterno: marciapiede, prato, albero, panchina, lampione, un passante (si sposta col filo esterno della parete)
+  const est = new T.Group(); Z.est = est; g.add(est);
+  est.add(scatola(.40, 2.6, GE - .12, GE, -LZ, 0, matS(0xffffff, { map: trama3('punti', '#b9b4aa') }), .6));
+  est.add(scatola(.40, 9, BOT, GE - .12, -LZ, 0, terra, 1.2));
+  Z.erba = scatola(2.6, 9, GE - .12, GE - .02, -LZ, 0, matS(0x7d9358)); est.add(Z.erba);
+  const tronco = new T.Mesh(new T.CylinderGeometry(.14, .2, 3.2, 10), matS(0x5a4030)); tronco.position.set(5.2, GE + 1.6, -3.6); est.add(tronco);
+  Z.chioma = new T.Mesh(new T.IcosahedronGeometry(1.7, 1), matS(0x5d8a3e, { flatShading: true })); Z.chioma.position.set(5.2, GE + 4.1, -3.6); est.add(Z.chioma);
+  Z.rami = new T.Group(); est.add(Z.rami);
+  for (let j = 0; j < 7; j++) { const a = j * 2.4, r = asta3(matS(0x5a4030), .045); tra(r, [5.2, GE + 2.6 + (j % 3) * .35, -3.6], [5.2 + Math.cos(a) * 1.3, GE + 3.9 + (j % 2) * .6, -3.6 + Math.sin(a) * 1.3]); Z.rami.add(r); }
+  est.add(scatola(3.3, 3.75, GE + .42, GE + .47, -6.6, -5.0, legno), scatola(3.68, 3.75, GE + .47, GE + .9, -6.6, -5.0, legno));
+  for (const z of [-6.4, -5.2]) est.add(scatola(3.35, 3.7, GE, GE + .42, z - .03, z + .03, ferro));
+  const palo = asta3(ferro, .05); tra(palo, [3.0, GE, -1.6], [3.0, GE + 4.2, -1.6]); est.add(palo);
+  const lan = new T.Mesh(new T.SphereGeometry(.18, 12, 8), new T.MeshBasicMaterial({ color: 0xfff4d6 })); lan.position.set(3.0, GE + 4.3, -1.6); est.add(lan);
+  const pe = persona('Female_Walking', 0x2f5d8a); est.add(pe); Z.pers.push({ p: pe, x: 1.5, z0: -8, z1: -.8, v: 1.2, t: .3, y: GE });
+  // palco di vetro davanti al taglio (solo nel visore: lì si sta in piedi alla quota del pavimento interno)
+  Z.palco = new T.Mesh(new T.PlaneGeometry(17, 6), new T.MeshBasicMaterial({ color: 0xbfe3f0, transparent: true, opacity: .12, depthWrite: false }));
+  Z.palco.rotation.x = -Math.PI / 2; Z.palco.position.set(1.3, 0, 3); Z.palco.visible = !!opz.palco; g.add(Z.palco);
+  const griglia = new T.GridHelper(17, 34, 0x9fd6ea, 0x9fd6ea); griglia.material.transparent = true; griglia.material.opacity = .18; griglia.scale.z = 6 / 17; griglia.position.set(0, .002, 0); Z.palco.add(griglia); griglia.rotation.x = Math.PI / 2;
+  // calore: puntini, profilo di temperatura sul piano del taglio, etichette
+  Z.pti = new T.InstancedMesh(new T.SphereGeometry(.034, 8, 6), new T.MeshBasicMaterial({ toneMapped: false }), 500);
+  Z.pti.count = 0; Z.pti.frustumCulled = false; Z.pti.renderOrder = 6; g.add(Z.pti);
+  Z.pti.setColorAt(0, new T.Color());
+  const bianco = new T.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
+  Z.linea = []; for (let j = 0; j < 16; j++) { const a = asta3(bianco, .016); g.add(a); Z.linea.push(a); }
+  Z.nodi = []; for (let j = 0; j < 8; j++) { const n = new T.Mesh(new T.SphereGeometry(.035, 10, 8), bianco); g.add(n); Z.nodi.push(n); }
+  const filo = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, depthTest: false, toneMapped: false });
+  Z.lbT = cartello(1.9, .7); Z.lbT.userData.asta = asta3(filo, .005); Z.lbT.userData.punto = new T.Mesh(new T.SphereGeometry(.022, 10, 8), filo);
+  Z.lbT.userData.asta.renderOrder = Z.lbT.userData.punto.renderOrder = 19; g.add(Z.lbT, Z.lbT.userData.asta, Z.lbT.userData.punto);
+  // fascia di luce sul taglio dello strato presentato (gli strati da 1-2 cm da soli si vedrebbero poco)
+  const mA = () => new T.MeshBasicMaterial({ color: 0xfff3d6, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  Z.alone = new T.Group(); Z.alone.visible = false; g.add(Z.alone);
+  for (let j = 0; j < 3; j++) { const m = new T.Mesh(new T.PlaneGeometry(1, 1), mA()); m.renderOrder = 7; Z.alone.add(m); }   // velo leggero e due bordi luminosi
+  g.traverse(o => { if (o.isMesh && !o.userData.asta && o !== Z.cielo && o !== Z.pti) { o.castShadow = true; o.receiveShadow = true; } });
+  Z.nuovo = true;
+  return g;
+}
+const lerpT = (pts, x) => {                       // temperatura lungo x (punti ordinati per x)
+  if (x <= pts[0][0]) return pts[0][1];
+  for (let i = 1; i < pts.length; i++) if (x <= pts[i][0]) { const [a, ta] = pts[i - 1], [b, tb] = pts[i]; return b - a < 1e-6 ? tb : ta + (tb - ta) * (x - a) / (b - a); }
+  return pts[pts.length - 1][1];
+};
+export function passoSezione(dt) {
+  if (!Z.g || !D) return;
+  const k = 1 - Math.exp(-dt * 3.5);
+  Z.esp += ((sezione.esploso ? 1 : 0) - Z.esp) * k; Z.cap += ((stato.cappotto ? 1 : 0) - Z.cap) * k;
+  if (Z.fin !== sez.finestra) costruisciMuro();
+  const L = D.strati.cap, gap = Z.esp * .62, xs = [];
+  let x = 0, xi = 0;
+  L.forEach((s, i) => {
+    const kk = s.nuovo ? Z.cap : 1, w = s.s / 100 * kk, l = Z.lay[i];
+    l.visible = w > .002; l.position.x = x; l.scale.x = s.nuovo ? Math.max(kk, .01) : 1;
+    xs.push([x, w]); if (l.visible) x += w + gap;
+    if (s.nome === 'Intonaco esterno') xi = x - gap;
+  });
+  const xe = x - gap;
+  Z.est.position.x = xi - .40;
+  // stagione: cielo, prato, albero
+  const inv = stato.stagione === 'inverno';
+  if (Z.stag !== stato.stagione) {
+    Z.stag = stato.stagione;
+    const top = new T.Color(inv ? 0x8fa6bd : 0x4f9be0), oriz = new T.Color(inv ? 0xdfe5ea : 0xf5e6c8), giu = new T.Color(inv ? 0x9aa29a : 0x8d9c6e);
+    const p = Z.cielo.geometry.attributes.position, c = Z.cielo.geometry.attributes.color, cc = new T.Color();
+    for (let i = 0; i < p.count; i++) { const h = p.getY(i) / 70; if (h >= 0) cc.copy(oriz).lerp(top, Math.pow(h, .6)); else cc.copy(oriz).lerp(giu, Math.min(1, -h * 4)); c.setXYZ(i, cc.r, cc.g, cc.b); }
+    c.needsUpdate = true;
+    Z.erba.material.color.set(inv ? 0x8d9479 : 0x6f9a48); Z.prato.material.color.set(inv ? 0x8d9479 : 0x7d9a52);
+    Z.chioma.visible = !inv; Z.rami.visible = inv;
+  }
+  // persone che camminano avanti e indietro
+  for (const w of Z.pers) {
+    const Ld = Math.abs(w.z1 - w.z0); w.t += dt * w.v / Ld; const f = w.t % 2, avanti = f < 1, u = avanti ? f : 2 - f;
+    const z = w.z0 + (w.z1 - w.z0) * u, dir = Math.sign(w.z1 - w.z0) * (avanti ? 1 : -1);
+    w.p.position.set(w.x, (w.y || 0) + Math.abs(Math.sin(w.t * Ld / w.v * 5.5)) * .035, z);
+    w.p.rotation.y = dir > 0 ? -Math.PI / 2 : Math.PI / 2;            // i modelli guardano +x
+  }
+  // temperature: muro (profilo degli strati) e vetro (Ug, Rsi, Rse)
+  const P = profilo(stato.cappotto), ti = P.ti, te = P.te, lo = Math.min(ti, te) - 3, hi = Math.max(ti, te) + 3;
+  const Y = t => .35 + (t - lo) / (hi - lo) * 3.3, Xa = -1.5, Xb = xe + 1.9;
+  const pM = [[Xa, ti]]; let j = 1;
+  L.forEach((s, i) => { if (s.nuovo && !stato.cappotto) return; const [a, w] = xs[i]; pM.push([a, P.th[j]]); j++; pM.push([a + w, P.th[j]]); });
+  pM.push([Xb, te]);
+  const Ug = uDi('vetro_pt'), qg = Ug * (ti - te), xg = xs[1][0] + .125;
+  const pV = [[Xa, ti], [xg, ti - qg * D.strati.Rsi], [xg + .02, te + qg * D.strati.Rse], [Xb, te]];
+  // profilo bianco sul piano del taglio (solo nel muro pieno)
+  const mostraL = !sez.finestra;
+  Z.linea.forEach((m, i) => { m.visible = mostraL && i < pM.length - 1; if (m.visible) tra(m, [pM[i][0], Y(pM[i][1]), .05], [pM[i + 1][0], Y(pM[i + 1][1]), .05]); });
+  Z.nodi.forEach((m, i) => { m.visible = mostraL && i < pM.length - 2; if (m.visible) m.position.set(pM[i + 1][0], Y(pM[i + 1][1]), .05); });
+  // puntini di calore: zone (muro sotto, vetro, muro sopra) con densità proporzionale a q
+  const zone = sez.finestra ? [[.12, DAV - .07, P.q, pM], [DAV + .12, ARC - .12, qg, pV], [ARC + .07, HS - .15, P.q, pM]] : [[.15, HS - .15, P.q, pM]];
+  zone.forEach(([y0, y1, q], i) => {
+    Z.acc[i] += Math.abs(q) * .085 * (y1 - y0) * dt;
+    while (Z.acc[i] >= 1 && Z.part.length < 480) { Z.acc[i] -= 1; const s = Math.sign(q) || 1;
+      Z.part.push({ x: s > 0 ? Xa : Xb, y: y0 + Math.random() * (y1 - y0), z: .03 + Math.random() * .03, s, zona: i, v: .5 + Math.random() * .15 }); }
+  });
+  const M = new T.Matrix4(), col = new T.Color(), freddo = new T.Color(0x60a5fa), caldo = new T.Color(0xfb923c);
+  let n = 0;
+  Z.part = Z.part.filter(p => { p.x += p.s * p.v * dt; return p.zona < zone.length && p.x >= Xa - .01 && p.x <= Xb + .01; });
+  for (const p of Z.part) {
+    const t = lerpT(zone[p.zona][3], p.x), f = Math.min(1, (p.x - Xa) / .4, (Xb - p.x) / .4);
+    M.makeScale(f, f, f).setPosition(p.x, p.y, p.z); Z.pti.setMatrixAt(n, M);
+    Z.pti.setColorAt(n, col.copy(freddo).lerp(caldo, Math.min(1, Math.max(0, (t - Math.min(ti, te)) / Math.max(1, Math.abs(ti - te)))))); n++;
+  }
+  Z.pti.count = n; Z.pti.instanceMatrix.needsUpdate = true; if (Z.pti.instanceColor) Z.pti.instanceColor.needsUpdate = true;
+  // scritte (richiesta dell'utente, 17/12 sera): nessuna fissa. Solo quando si esplodono gli strati: si separano bene
+  // e si illuminano uno alla volta, dall'interno verso l'esterno, con nome e spessore scritti grandi.
+  // Le temperature e i W/m² stanno nella scheda dei comandi.
+  Z.xs = xs; Z.xe = xe;
+  passoPresenta(dt);
+}
+const NOMI3 = { 'Intonaco interno': 'Intonaco interno', 'Mattoni pieni': 'Muratura in mattoni', 'Intonaco esterno': 'Intonaco esterno',
+  'Isolante (cappotto)': 'Isolante a cappotto', 'Intonaco nuovo': 'Intonaco nuovo' };
+const PR = { coda: [], t: 0, dur: 2.2 };
+function voci(quali) {                           // elementi da presentare, dall'interno verso l'esterno
+  const L = D.strati.cap, v = [];
+  L.forEach((s, i) => { if (s.nuovo && !stato.cappotto) return; if (quali === 'nuovi' && !s.nuovo) return; if (quali === 'finestra') return; v.push({ i }); });
+  if (sez.finestra && quali !== 'nuovi') v.splice(quali === 'finestra' ? 0 : 2, 0, { vetro: true });
+  return v;
+}
+export const spessoreVisto = () => Z.xe || .44;     // larghezza della parete come si vede (con l'esploso)
+export function presenta(quali = 'tutto', ritardo = 0) { if (!Z.g) return; PR.coda = voci(quali); PR.t = -ritardo; }   // solo con gli strati esplosi (richiesta dell'utente)
+export function toccaSezione(ray) {             // tocco su uno strato (o sul vetro): nome e spessore per 2,5 s
+  if (!Z.g || !sezione.esploso) return false;
+  const h = ray.intersectObjects([...Z.lay], true).find(x => x.object.visible); if (!h) return false;
+  if (h.object.userData.vetro) PR.coda = [{ vetro: true, dur: 2.5 }];
+  else { const i = Z.lay.findIndex(l => { let o = h.object; while (o) { if (o === l) return true; o = o.parent; } return false; }); if (i < 0) return false; PR.coda = [{ i, dur: 2.5 }]; }
+  PR.t = 0; return true;
+}
+function luce(i, k) {                            // lo strato i si illumina (k da 0 a 1)
+  const m0 = Z.lay[i]?.userData.mat;
+  Z.lay[i]?.traverse(o => { if (o.isMesh && o.material === m0) { o.material.emissive.setRGB(1, .95, .8); o.material.emissiveIntensity = .07 * k; } });
+}
+function passoPresenta(dt) {
+  const lb = Z.lbT, a = lb.userData.asta, p = lb.userData.punto;
+  if (Z.accesi) { Z.lay.forEach((_, i) => luce(i, 0)); Z.accesi = false; }
+  if (!sezione.esploso) PR.coda = [];
+  const v = PR.coda[0];
+  if (!v) { lb.visible = a.visible = p.visible = Z.alone.visible = false; return; }
+  const dur = v.dur || PR.dur; PR.t += dt;
+  if (PR.t < 0) { PR.t += dt; lb.visible = a.visible = p.visible = Z.alone.visible = false; return; }
+  const k = Math.min(1, PR.t / .4, (dur - PR.t) / .4);
+  let xx, testo;
+  if (v.vetro) {
+    const Ug = uDi('vetro_pt'); xx = Z.xs[1][0] + .135;
+    testo = [Ug < 2.5 ? 'Vetro basso-emissivo' : 'Vetrocamera', '4-12-4 · telaio in legno'];
+    Z.lay[1].traverse(o => { if (o.userData.vetro) o.material.opacity = .3 + .45 * k; });
+  } else {
+    const s = D.strati.cap[v.i], [x0, w] = Z.xs[v.i]; xx = x0 + w / 2; testo = [NOMI3[s.nome] || s.nome, `${fc(s.s, 0)} cm`]; luce(v.i, k); Z.accesi = true;
+  }
+  const wA = v.vetro ? .06 : Math.max(.05, Z.xs[v.i][1] + .03), y0A = v.vetro ? DAV : (D.strati.cap[v.i].nuovo ? GE : -.35), y1A = v.vetro ? ARC : HS;
+  Z.alone.visible = k > 0; const hA = y1A - y0A, [velo, b1, b2] = Z.alone.children;
+  velo.material.opacity = .12 * k; velo.scale.set(wA, hA, 1); velo.position.set(xx, (y0A + y1A) / 2, .012);
+  for (const [b, sx] of [[b1, -1], [b2, 1]]) { b.material.opacity = .95 * k; b.scale.set(.014, hA, 1); b.position.set(xx + sx * wA / 2, (y0A + y1A) / 2, .014); }
+  const colS = v.vetro ? '#bfe3f0' : (STILI[D.strati.cap[v.i].nome] || ['#ccc'])[0];
+  scriviCartello(lb, [[testo[0], 1, '#f2f5f8', 600], [testo[1], 1.35, '#9fd6ea', 700]], { barra: colS });
+  const K = Math.min(sez.scala, 1.15), yy = v.vetro ? 2.25 : 2.0, xl = Z.xe / 2;   // il cartello sta al centro della parete, il filo va allo strato
+  lb.scale.set(lb.userData.w * K, lb.userData.h * K, 1); lb.center.set(.5, 0);
+  lb.visible = a.visible = p.visible = k > 0;
+  lb.material.opacity = a.material.opacity = k;
+  lb.position.set(xl, yy + .45 * K + (1 - k) * .08, .2);
+  tra(a, [xx, yy, .05], [xl, yy + .45 * K, .2]); p.position.set(xx, yy, .05);
+  if (PR.t >= dur) { PR.coda.shift(); PR.t = 0; if (v.vetro) Z.lay[1].traverse(o => { if (o.userData.vetro) o.material.opacity = .3; }); }
+}
+// riassunto per i comandi della sezione (telefono e visore)
+export function testoSezione() {
+  const P = profilo(stato.cappotto), Ug = uDi('vetro_pt'), qg = Ug * (P.ti - P.te), f = q => `${Math.abs(Math.round(q))} W/m²`;
+  const via = P.q >= 0 ? 'escono' : 'entrano', domani = interventi();
+  const altro = (() => { const s = { v: stato.vetri, c: stato.cappotto }; stato.vetri = domani ? 0 : 2; stato.cappotto = !domani;
+    const P2 = profilo(stato.cappotto), q2 = sez.finestra ? uDi('vetro_pt') * (P2.ti - P2.te) : P2.q; stato.vetri = s.v; stato.cappotto = s.c; return q2; })();
+  const q = sez.finestra ? qg : P.q;
+  return {
+    num: f(q), cosa: `${via} ${sez.finestra ? 'dal vetro' : 'dal muro'} per ogni m²` + (sez.finestra ? ` (muro: ${f(P.q)})` : ''),
+    conf: domani ? `Oggi sarebbero ${f(altro)}` : `Domani, con ${sez.finestra ? 'vetri basso-emissivi' : 'cappotto 4 cm'}: ${f(altro)} (${Math.round((Math.abs(altro) / Math.abs(q) - 1) * 100)} %)`,
+    fonte: `${fc(P.ti)} °C dentro, ${fc(P.te)} °C fuori (ora più ${stato.stagione === 'inverno' ? 'fredda' : 'calda'} dell’anno tipo CTI). Fonti: E02 parete MLP01; E03 vetrocamera e basso-emissivo; cappotto 4 cm: ipotesi E02 f).`
+  };
+}
