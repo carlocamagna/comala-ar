@@ -260,7 +260,8 @@ function conferma() {
   st.fase = 'pronto'; mostraPlasticoVirtuale(st.virtuale); guida.mesh.visible = false;
   A.KPI.cambio = k => { if (st.kpi !== k) { st.kpi = k; if (!k) scheda.mesh.visible = false; disegnaMenu(); } };   // es. «Solleva la caserma» spegne i KPI
   A.impostaMateria(A.st.materia); A.avviaIntro(); disegnaMenu(); mostraMateria(A.st.materia);
-  avviso('Il menu è accanto al plastico: indica e pizzica. Trascinalo dalla barra in alto');
+  if (!leggi('comala-tutorial')) avviaTutorial(2.6);
+  else avviso('Il menu è accanto al plastico: indica e pizzica. Trascinalo dalla barra in alto');
 }
 
 // ------------------------------------------------------------------ ingressi: mani e controller
@@ -692,32 +693,40 @@ function disegnaMenu() {
   fondoDietro(P, y);
   P.tex.needsUpdate = true;
 }
-function disegnaFisica(P, y) {
-  const F = A.FIS, x = P.ctx;
+function disegnaFisica(P, y) {                  // menu essenziale (16/12 sera): stagione, interventi, isola, stratigrafia
+  const F = A.FIS;
   if (!F?.stato.pronta) return testoA(P, 'Fisica Tecnica: caricamento dei dati…', 28, y + 6, 580, 19) + 18;
-  const s = F.stato, o = F.oggetto.v, su = o?.su && !o.ricompatta;
+  const s = F.stato, o = F.oggetto.v, su = o?.su && !o.ricompatta; s.ir = false;
   bottone(P, 'ft-inv', 'Inverno', 24, y, 196, 50, { on: s.stagione === 'inverno' });
   bottone(P, 'ft-est', 'Estate', 232, y, 196, 50, { on: s.stagione === 'estate' });
   bottone(P, 'solleva', su ? 'Rimetti' : 'Solleva', 440, y, 176, 50, { on: su });
   y += 64;
   bottone(P, 'ft-oggi', 'Com’è oggi', 24, y, 196, 50, { on: !F.interventi() });
   bottone(P, 'ft-int', 'Con interventi', 232, y, 196, 50, { on: F.interventi() });
-  bottone(P, 'ft-ir', 'Infrarossi', 440, y, 176, 50, { on: s.ir });
+  bottone(P, 'isola', st.isola ? 'Mostra tutto' : 'Isola', 440, y, 176, 50, { on: !!st.isola });
+  y += 64;
+  bottone(P, 'ft-str', strP?.mesh.visible ? 'Chiudi la stratigrafia' : 'Stratigrafia della parete', 24, y, 404, 50, { on: !!strP?.mesh.visible });
+  bottone(P, 'ft-esp', F.sezione.esploso ? 'Ricomponi' : 'Esplodi', 440, y, 176, 50, { on: F.sezione.esploso });
   y += 66;
-  cursore(P, 'ft-ora', F.etichetta(), s.ora / 24, 40, y, 420);
-  bottone(P, 'ft-play', s.play ? '❚❚' : '▶', 496, y - 6, 120, 50, { on: s.play });
-  y += 66;
-  // legenda: scala delle temperature della superficie
-  if (s.ir) {
-  const [lo, hi] = F.intervallo(), gr = x.createLinearGradient(28, 0, 612, 0);
-  for (let i = 0; i <= 10; i++) { const c = new T.Color(); F.irColore(i / 10, c); gr.addColorStop(i / 10, '#' + c.getHexString()); }
-  x.fillStyle = gr; rett(x, 28, y, 584, 12, 6); x.fill();
-  testo(P, lo + ' °C', 28, y + 30, 14, '#9aa7b4'); testo(P, hi + ' °C', 612, y + 30, 14, '#9aa7b4', 400, 'right');
-  testo(P, 'temperatura della superficie esterna, calcolata', 320, y + 30, 14, '#9aa7b4', 400, 'center'); y += 44;
-  }
-  if (s.ultimo) y = testoA(P, s.ultimo, 28, y, 584, 15, '#f2f5f8') + 8;
-  else y = testoA(P, 'Puntaci un elemento della caserma: tipo, U, flusso e fonte.', 28, y, 584, 15, '#8593a0') + 8;
-  return testoA(P, 'Solo la facciata dell’area 2. Con interventi: vetri basso-emissivi e cappotto 4 cm (ipotesi). Calcolo stazionario, senza sole e ponti termici. Fonte: relazione E01–E03, anno tipo CTI.', 28, y, 584, 13, '#7d8995') + 10;
+  y = testoA(P, F.riassunto(), 28, y, 584, 15, '#f2f5f8') + 8;
+  if (s.ultimo) y = testoA(P, s.ultimo, 28, y, 584, 15, '#cfd6dd') + 8;
+  return testoA(P, 'Solo la facciata dell’area 2, ora più fredda (inverno) o più calda (estate) dell’anno tipo CTI. Con interventi: vetri basso-emissivi e cappotto 4 cm (ipotesi). Calcolo stazionario, senza sole e ponti termici. Fonte: relazione E01–E03.', 28, y, 584, 13, '#8593a0') + 14;
+}
+// stratigrafia della parete: pannello accanto al menu, disegnato da fisica.js (come sul telefono)
+let strP = null, strT = 0, fisVisore = false;
+function stratigrafia(on) {
+  if (on && !strP) { strP = creaPannello(760, 500, .62); strP.mesh.renderOrder = 995; scene.add(strP.mesh); }
+  if (!strP) return;
+  strP.mesh.visible = on;
+  if (on) { davanti(strP, .75, .12); }
+}
+function passoStrati(dt) {
+  if (!strP?.mesh.visible || !A.FIS) return;
+  if (A.st.materia !== 'fisica') { strP.mesh.visible = false; return; }
+  strT += dt; if (strT < 1 / 30) return;
+  const P = strP, x = P.ctx; fondo(P, 40);
+  x.save(); x.translate(28, 22); A.FIS.disegnaStrati(x, P.pw - 56, P.ph - 40, strT, true); x.restore();
+  P.tex.needsUpdate = true; strT = 0;
 }
 function rigaSollevato(P, y, cosa) {             // come sul telefono: isola l'oggetto, giralo (anche col gesto)
   bottone(P, 'isola', st.isola ? 'Mostra il plastico' : 'Isola ' + cosa, 24, y, 288, 50, { on: !!st.isola });
@@ -737,6 +746,8 @@ function disegnaOpzioni(P) {
   y += 62;
   bottone(P, 'riallinea', st.senza ? 'Sposta il plastico virtuale' : 'Allinea di nuovo al plastico', 24, y, 400, 46, { piccolo: true });
   bottone(P, 'esci', 'Esci', 440, y, 176, 46, { piccolo: true });
+  y += 62;
+  bottone(P, 'tutorial', 'Rivedi il tutorial', 24, y, 288, 46, { piccolo: true });
   y += 62;
   return testoA(P, st.senza ? 'Senza plastico stampato: «Sposta» per rimetterlo in un altro punto, oppure per tornare al plastico vero.' : 'Il modello resta agganciato al plastico anche alle prossime aperture: «Allinea di nuovo» solo se il plastico è stato spostato.', 28, y, 580, 15, '#8593a0') + 16;
 }
@@ -770,6 +781,8 @@ function premiPannello(mesh, uv, g, poke = false) {
     else if (k === 'capp') { s.cappotto = !s.cappotto; F.cambia(); }
     else if (k === 'ir') { s.ir = !s.ir; F.cambia(); }
     else if (k === 'oggi' || k === 'int') F.interventi(k === 'int');
+    else if (k === 'str') stratigrafia(!strP?.mesh.visible);
+    else if (k === 'esp') F.sezione.esploso = !F.sezione.esploso;
     else if (k === 'flu') { s.flussi = !s.flussi; F.cambia(); }
     else if (k === 'play') F.suona();
     else if (k === 'gm' || k === 'gp') { s.giorno = (s.giorno + (k === 'gp' ? 1 : 364)) % 365; F.cambia(); }
@@ -786,6 +799,7 @@ function premiPannello(mesh, uv, g, poke = false) {
   else if (id === 'virtuale') { st.virtuale = !st.virtuale; mostraPlasticoVirtuale(st.virtuale); }
   else if (id === 'riallinea') { if (st.modo === 'vera') vaiVera(false); st.pagina = 'materia'; scrivi('comala-ancora', ''); st.senza ? iniziaPosa() : iniziaAllineamento(); }
   else if (id === 'esci') { sessione?.end(); }
+  else if (id === 'tutorial') { st.pagina = 'materia'; avviaTutorial(); }
   else if (id === 'fissa') st.menuFisso = !st.menuFisso;
   else if (id === 'riduci') st.ridotto = !st.ridotto;
   else if (id === 'menu-' || id === 'menu+') { st.scalaMenu = THREEclamp(Math.round((st.scalaMenu + (id === 'menu+' ? .2 : -.2)) * 10) / 10, .6, 2); scrivi('comala-menu', String(st.scalaMenu)); }
@@ -851,6 +865,7 @@ function segui(P, dist, giu, dt) {
   P.mesh.lookAt(testa);
 }
 function mostraGuida(tipo, nota = '') {
+  tut.on = false;                                    // l'aggancio ha la precedenza sul tutorial
   const P = guida; fondo(P, 34); guida.tipo = tipo;
   const titolo = { angolo1: 'Aggancia il modello al plastico · 1 di 2', angolo2: 'Aggancia il modello al plastico · 2 di 2', controllo: 'Il modello coincide con il plastico?',
     ripresa: st.senza ? 'Plastico virtuale già posato' : 'Modello già agganciato', posa: 'Plastico virtuale', controlloV: 'Il plastico virtuale va bene qui?' }[tipo];
@@ -872,12 +887,111 @@ function mostraGuida(tipo, nota = '') {
 }
 function azioneGuida(id) {
   vibra();
+  if (id === 'tut-salta') { chiudiTutorial(); return; }
+  if (id === 'tut-avanti') { if (tut.i >= TUT.length - 1) chiudiTutorial(); else { tut.i++; tut.t = 0; } return; }
   if (id === 'ok') { if (guida.tipo === 'ripresa') { A.mondo.visible = true; } conferma(); }
   if (id === 'rifai') { scrivi('comala-ancora', ''); st.senza ? iniziaPosa() : iniziaAllineamento(); }
   if (id === 'senza') iniziaPosa();
   if (id === 'stampato') iniziaAllineamento();
   if (id === 'davanti') davantiAMe();
 }
+// ------------------------------------------------------------------ mini tutorial (17/12): 5 schede animate, circa 25 s
+// Parte da solo la prima volta che il modello è pronto; si rivede dalle impostazioni («Rivedi il tutorial»).
+const TUT = [
+  ['Benvenuto in COMALA', 'Il plastico è diviso in quattro materie: Geomatica, Modellazione, Informatica e Fisica Tecnica. Le scegli dal menu accanto al plastico.'],
+  ['Indica e pizzica', 'Punta la mano (o il controller) su un pulsante e unisci pollice e indice per premerlo. Il menu si trascina dalla barra in alto.'],
+  ['Solleva e gira', 'Pizzica la caserma per sollevarla. Tienila pizzicata e muovi la mano a destra o a sinistra per girarla, oppure girale intorno a piedi.'],
+  ['Portala all’altezza degli occhi', 'Al centro dell’oggetto sollevato c’è una sfera: pizzicala e alza la mano. Con «Isola» resta solo l’oggetto, più grande.'],
+  ['Entra nella facciata', 'Con «Facciata 1:1» sei davanti alla caserma a grandezza vera, tra i tavolini del cortile. «Torna al plastico» per uscire.']];
+const DUR_T = 5.2;
+const tut = { on: false, i: 0, t: 0, r: 0 };
+function avviaTutorial(ritardo = 0) {             // il ritardo lascia finire la scheda animata della materia
+  tut.on = true; tut.i = 0; tut.t = -ritardo; guida.tipo = 'tutorial'; guida.posata = false;
+  if (!ritardo) { guida.mesh.visible = true; disegnaTutorial(); }
+}
+function chiudiTutorial() { tut.on = false; guida.mesh.visible = false; scrivi('comala-tutorial', '1'); avviso('Il menu è accanto al plastico: indica e pizzica'); }
+function passoTutorial(dt) {
+  if (!tut.on) return;
+  if (st.fase !== 'pronto') { tut.on = false; return; }
+  if (tut.t < 0) { tut.t += dt; if (tut.t >= 0) { tut.t = 0; guida.posata = false; guida.mesh.visible = true; disegnaTutorial(); } return; }
+  tut.t += dt; tut.r += dt;
+  if (tut.t > DUR_T) { if (tut.i < TUT.length - 1) { tut.i++; tut.t = 0; } else tut.t = DUR_T; }
+  if (tut.r > 1 / 30) { tut.r = 0; disegnaTutorial(); }
+}
+function disegnaTutorial() {
+  const P = guida, x = P.ctx; fondo(P, 34);
+  const [tit, corpo] = TUT[tut.i], k = Math.min(1, tut.t / .45), ap = 1 - Math.pow(1 - k, 3);
+  // disegno animato a sinistra
+  x.save(); x.beginPath(); rett(x, 24, 24, 300, 300, 26); x.clip();
+  x.fillStyle = 'rgba(255,255,255,.06)'; x.fillRect(24, 24, 300, 300);
+  x.globalAlpha = ap; x.translate(174, 174); disegnoTut(x, tut.i, tut.t); x.restore();
+  // testo a destra (entra scorrendo)
+  x.save(); x.globalAlpha = ap; x.translate((1 - ap) * 24, 0);
+  testo(P, `${tut.i + 1} di ${TUT.length}`, 352, 46, 18, '#5ee7ff', 600);
+  testo(P, tit, 352, 82, 30, '#e8edf2', 600);
+  testoA(P, corpo, 352, 112, 520, 22);
+  x.restore();
+  // avanzamento: un trattino per scheda, quello attuale si riempie
+  TUT.forEach((_, j) => { const a0 = 352 + j * 62, w = 54; x.fillStyle = 'rgba(255,255,255,.18)'; rett(x, a0, 262, w, 6, 3); x.fill();
+    const f = j < tut.i ? 1 : j > tut.i ? 0 : Math.min(1, tut.t / DUR_T); if (f > 0) { x.fillStyle = '#5ee7ff'; rett(x, a0, 262, Math.max(6, w * f), 6, 3); x.fill(); } });
+  bottone(P, 'tut-salta', 'Salta', 352, 296, 170, 54, { piccolo: true });
+  bottone(P, 'tut-avanti', tut.i === TUT.length - 1 ? 'Inizia' : 'Avanti', 538, 296, 200, 54, { on: true, piccolo: true });
+  P.tex.needsUpdate = true;
+}
+function disegnoTut(x, i, t) {                     // figure semplici, centrate in (0, 0), circa 240 px
+  const cy = '#5ee7ff', bi = '#e8edf2', ondeggia = (p, a = 1) => Math.sin(t * Math.PI * 2 / p) * a;
+  const lastra = (y, w = 200, h = 64, col = 'rgba(255,255,255,.14)') => { x.fillStyle = col; x.beginPath(); x.moveTo(0, y - h / 2); x.lineTo(w / 2, y); x.lineTo(0, y + h / 2); x.lineTo(-w / 2, y); x.closePath(); x.fill(); };
+  const blocco = (cx, cy0, s, ang, col) => {         // prisma isometrico che può girare
+    const c = Math.cos(ang), sn = Math.sin(ang), pts = [[-1, -.6], [1, -.6], [1, .6], [-1, .6]].map(([a, b]) => [cx + (a * c - b * sn) * s, cy0 + (a * sn + b * c) * s * .5]);
+    const h = s * .9;
+    x.fillStyle = col; x.strokeStyle = 'rgba(0,0,0,.25)'; x.lineWidth = 1.5;
+    for (let j = 0; j < 4; j++) { const p = pts[j], q = pts[(j + 1) % 4]; x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(q[0], q[1]); x.lineTo(q[0], q[1] - h); x.lineTo(p[0], p[1] - h); x.closePath(); x.globalAlpha *= .85; x.fill(); x.globalAlpha /= .85; x.stroke(); }
+    x.beginPath(); pts.forEach((p, j) => j ? x.lineTo(p[0], p[1] - h) : x.moveTo(p[0], p[1] - h)); x.closePath(); x.fillStyle = '#d97757'; x.fill(); x.stroke();
+  };
+  if (i === 0) {                                     // plastico e le quattro materie che compaiono una dopo l'altra
+    lastra(70, 230, 84); blocco(0, 66, 30, .5, 'rgba(232,237,242,.9)');
+    [['geomatica', 'Geomatica'], ['modellazione', 'Modellazione'], ['informatica', 'Informatica'], ['fisica', 'Fisica Tecnica']].forEach(([m, nome], j) => {
+      const k = THREEclamp((t - .3 - j * .5) / .4, 0, 1); if (!k) return;
+      const px = j % 2 ? 66 : -66, py = (j < 2 ? -104 : -56) + (1 - k) * 14; x.globalAlpha = k;
+      x.fillStyle = MAT[m]; rett(x, px - 62, py - 18, 124, 36, 18); x.fill();
+      x.fillStyle = '#fff'; x.font = '600 15px "IBM Plex Sans", system-ui'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(nome, px, py + 1); x.globalAlpha = 1;
+    });
+  } else if (i === 1) {                              // raggio dalla mano a un pulsante, pizzico ogni 1,6 s
+    const f = (t % 1.6) / 1.6, chiusa = f > .45 && f < .7;
+    x.fillStyle = chiusa ? cy : 'rgba(255,255,255,.14)'; rett(x, 10, -96, 120, 44, 22); x.fill();
+    x.fillStyle = chiusa ? '#071016' : bi; x.font = '600 17px "IBM Plex Sans", system-ui'; x.textAlign = 'center'; x.fillText('Premi', 70, -68);
+    x.strokeStyle = 'rgba(94,231,255,.7)'; x.lineWidth = 3; x.setLineDash([6, 6]); x.beginPath(); x.moveTo(-70, 60); x.lineTo(60, -74); x.stroke(); x.setLineDash([]);
+    const d = chiusa ? 4 : 26;                       // pollice e indice
+    x.fillStyle = '#f1c7a5'; x.beginPath(); x.arc(-70, 70, 34, 0, Math.PI * 2); x.fill();
+    x.fillStyle = bi; x.beginPath(); x.arc(-70 + d * .7, 40 - d * .3, 11, 0, Math.PI * 2); x.fill(); x.beginPath(); x.arc(-70 - d * .2, 40 + d * .6, 11, 0, Math.PI * 2); x.fill();
+    if (chiusa) { x.strokeStyle = cy; x.lineWidth = 3; x.beginPath(); x.arc(-70, 42, 22 + (f - .45) * 60, 0, Math.PI * 2); x.stroke(); }
+  } else if (i === 2) {                              // la caserma si alza dal plastico e gira
+    lastra(70, 230, 80);
+    const su = Math.min(1, t / 1.2), e = 1 - Math.pow(1 - su, 3);
+    x.fillStyle = 'rgba(0,0,0,.25)'; x.beginPath(); x.ellipse(0, 70, 60 - e * 15, 18 - e * 4, 0, 0, Math.PI * 2); x.fill();
+    blocco(0, 50 - e * 80, 56, t > 1.2 ? (t - 1.2) * 1.1 : 0, 'rgba(232,237,242,.95)');
+    if (t > 1.2) { x.strokeStyle = cy; x.lineWidth = 3; x.beginPath(); x.ellipse(0, 60, 96, 24, 0, .2, Math.PI - .2); x.stroke();
+      const a = Math.PI - .2; x.beginPath(); x.moveTo(96 * Math.cos(a) , 60 + 24 * Math.sin(a)); x.lineTo(96 * Math.cos(a) + 12, 60 + 24 * Math.sin(a) + 6); x.stroke(); }
+  } else if (i === 3) {                              // sfera al centro pizzicata e alzata fino agli occhi
+    const f = (t % 2.6) / 2.6, e = f < .7 ? (1 - Math.cos(f / .7 * Math.PI)) / 2 : 1, y0 = 40 - e * 120, ox = -55;
+    x.strokeStyle = 'rgba(255,255,255,.4)'; x.setLineDash([5, 6]); x.lineWidth = 2; x.beginPath(); x.moveTo(-130, -80); x.lineTo(130, -80); x.stroke(); x.setLineDash([]);
+    x.fillStyle = bi; x.font = '500 15px "IBM Plex Sans", system-ui'; x.textAlign = 'right'; x.textBaseline = 'alphabetic'; x.fillText('altezza degli occhi', 128, -90);
+    lastra(100, 200, 60);
+    x.strokeStyle = 'rgba(94,231,255,.6)'; x.lineWidth = 2; x.beginPath(); x.moveTo(ox, 100); x.lineTo(ox, y0 + 30); x.stroke();
+    blocco(ox, y0 + 30, 40, .5, 'rgba(232,237,242,.95)');
+    x.fillStyle = cy; x.beginPath(); x.arc(ox, y0, 13 + ondeggia(1.2, 1.5), 0, Math.PI * 2); x.fill();
+    x.fillStyle = '#f1c7a5'; x.beginPath(); x.arc(ox + 38, y0 + 4, 18, 0, Math.PI * 2); x.fill();
+  } else {                                           // dal plastico alla facciata a grandezza vera
+    const f = Math.min(1, t / 2.2), e = (1 - Math.cos(f * Math.PI)) / 2, s = .35 + e * .9;
+    x.save(); x.scale(s, s);
+    x.fillStyle = '#b07a45'; x.fillRect(-130, -70, 260, 110); x.fillStyle = '#9b4a2e'; x.fillRect(-140, -84, 280, 16);
+    x.fillStyle = '#e8e1d2'; for (let j = 0; j < 5; j++) { x.fillRect(-112 + j * 50, -50, 24, 32); x.fillRect(-112 + j * 50, 0, 24, 30); }
+    x.restore();
+    x.globalAlpha *= e; x.fillStyle = '#8e5a2e'; x.fillRect(-90, 96, 60, 8); x.fillRect(30, 96, 60, 8);
+    x.fillStyle = bi; x.beginPath(); x.arc(0, 78, 9, 0, Math.PI * 2); x.fill(); x.fillRect(-7, 88, 14, 26); x.globalAlpha = 1;
+  }
+}
+
 let tAvviso = 0;
 function avviso(t) {
   const P = avvisoP; fondo(P, 60); testo(P, t, P.pw / 2, P.ph / 2, 26, '#e8edf2', 500, 'center');
@@ -888,7 +1002,9 @@ function avviso(t) {
 function isola(on) {
   if (!on) {
     if (!st.isola) return;
-    const z = st.isola; z.nascosti.forEach(o => { o.visible = true; }); z.o.scala = z.scala; z.o.alza = z.alza; st.isola = null; ombraSubito = true; return;
+    const z = st.isola; z.nascosti.forEach(o => { o.visible = true; }); z.o.scala = z.scala; z.o.alza = z.alza; st.isola = null; ombraSubito = true;
+    if (z.fisica) { A.FIS?.isolaVisore(false); z.o.rot = z.rot; }
+    return;
   }
   const o = oggMat(); if (!o || !o.su || st.isola) return;
   const z = st.isola = { o, nascosti: [], scala: o.scala, alza: o.alza };
@@ -896,7 +1012,14 @@ function isola(on) {
     for (const f of x.parent.children) if (f !== x && f.visible && !f.isLight && f !== A.sole.target) { f.visible = false; z.nascosti.push(f); }
     if (x.parent === A.mondo) break;
   }
-  o.scala = o.scala * 1.8; o.alza = o.alza * .6; ombraSubito = true;
+  if (A.st.materia === 'fisica' && A.FIS?.isolaVisore) {   // Fisica: solo il tratto dell'area 2 (41,9 m), largo circa 90 cm
+    renderer.localClippingEnabled = true; A.FIS.isolaVisore(true); z.fisica = true; o.scala = o.scala * 12;
+    // la facciata esterna (con le dispersioni) si gira verso chi guarda
+    const cam = renderer.xr.getCamera(), C = new T.Vector3().setFromMatrixPosition(cam.matrixWorld), Pv = o.pivot.getWorldPosition(new T.Vector3());
+    const nW = A.FIS.zona.n3.clone().applyQuaternion(A.mondo.getWorldQuaternion(new T.Quaternion()));
+    z.rot = o.rot; o.rot = Math.atan2(-(C.z - Pv.z), C.x - Pv.x) - Math.atan2(-nW.z, nW.x); o.vel = 0;
+  } else { o.scala = o.scala * 1.8; o.alza = o.alza * .6; }
+  ombraSubito = true;
 }
 
 // ------------------------------------------------------------------ scheda animata al cambio di materia (come su telefono e iPad)
@@ -1008,7 +1131,7 @@ function centroPlastico() { return A.mondo.localToWorld(new T.Vector3(A.S.W / 2,
 
 // ------------------------------------------------------------------ plastico virtuale / maschera
 function mostraPlasticoVirtuale(v) {
-  if (st.modo !== 'vera') { const tr = A.mondo.getObjectByName('traffico'); if (tr) tr.visible = false; }
+  const tr = A.mondo.getObjectByName('traffico'); if (tr) tr.visible = true;      // macchine, bus e tram sempre in movimento (17/12)
   A.plasticoVirtuale(v || st.senza || st.modo === 'vera');
   if (tappeto) tappeto.visible = st.senza && st.modo === 'plastico' && A.mondo.visible;
   catcher.visible = st.ombre && !v && !st.senza && st.modo === 'plastico';
@@ -1073,7 +1196,6 @@ async function vaiVera(on, punto = null) {
     if (kpiMesh) kpiMesh.visible = !on && !!st.kpi;
     if (A.cas) A.cas.radice.visible = on || !st.kpi;      // nella vista 1:1 la caserma torna LOD 3
     A.scalaReale(on);
-    const tr = A.mondo.getObjectByName('traffico'); if (tr) tr.visible = on;
     mostraPlasticoVirtuale(st.virtuale); aggiornaSole(); A.dimPunti();
   });
   disegnaMenu();
@@ -1122,12 +1244,13 @@ function fotogramma(t, frame) {
       passoMira(frame);
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
-      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); if (frame) regolaFoveazione(dt);
+      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); passoStrati(dt); passoTutorial(dt); if (frame) regolaFoveazione(dt);
       if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; alleggerisciNuvole(); }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }
       if (A.INF && !infVisore) { infVisore = true;
         A.INF.toccabili().forEach(o => { if (o.nome.startsWith('inf-')) { o.alza = 80; o.scala = 1.8; } else { o.alza = 60; o.scala = 8; } });
         A.INF.quando(() => { if (st.fase === 'pronto') { aggiornaSole(); disegnaMenu(); } }); aggiornaSole(); disegnaMenu(); }
+      if (A.FIS?.stato.pronta && !fisVisore) { fisVisore = true; if (st.fase === 'pronto') disegnaMenu(); }   // dati di Fisica arrivati: il menu smette di dire «caricamento»
       passato = true; A.passo(dt);
     }
   } catch (e) {
@@ -1144,5 +1267,5 @@ function leggi(k) { try { return localStorage.getItem(k) || ''; } catch (e) { re
 function scrivi(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (e) {} }
 
 // per le prove con l'emulatore (nessun effetto sul visore)
-export const prova = { st, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
+export const prova = { st, tut, avviaTutorial, ancora, ingressi, al, registraAngolo, iniziaPosa, posaVirtuale, davantiAMe, conferma, premiPannello, vaiVera, mostraKpi, aggiornaSole,
   get menu() { return menu; }, get guida() { return guida; }, get A() { return A; }, sferaDi, get alone() { return alone; }, get kpiMesh() { return kpiMesh; }, get renderer() { return renderer; } };

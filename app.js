@@ -765,14 +765,16 @@ function chipFisica() {
   const op = $('#opzioni'), F = FIS, S_ = F.stato;
   const nuovo = (k, fn, testo) => { if (op.querySelector(`[data-k=${k}]`)) return; const b = document.createElement('button'); b.dataset.k = k;
     b.onclick = () => { fn(); aggiornaFisica(); }; b.textContent = testo(); op.append(b); b.testo = testo; };
-  // menu leggero (scelta dell'utente, 16/12): stagione, interventi sì/no, infrarossi
+  // menu essenziale (scelta dell'utente, 16/12): facciata isolata, stratigrafia, stagione, interventi sì/no
+  S_.ir = false;
+  nuovo('f-isola', () => { const o = F.oggetto.v; if (!o.su) solleva(o); setTimeout(() => apriIsola(o), o.k > .9 ? 0 : 700); }, () => 'Isola la facciata');
+  nuovo('f-strati', () => apriStrati(), () => 'Stratigrafia');
   nuovo('f-stag', () => { F.vaiStagione(S_.stagione === 'inverno' ? 'estate' : 'inverno'); }, () => S_.stagione === 'inverno' ? 'Inverno' : 'Estate');
   nuovo('f-int', () => { F.interventi(!F.interventi()); }, () => F.interventi() ? 'Con interventi' : 'Com’è oggi');
-  nuovo('f-ir', () => { S_.ir = !S_.ir; F.cambia(); }, () => S_.ir ? 'Infrarossi accesi' : 'Infrarossi spenti');
 }
 function barraFisica(on) {
   let b = $('#ftempo');
-  if (!b && on) {
+  if (!b && on && false) {
     b = document.createElement('div'); b.id = 'ftempo';
     b.innerHTML = `<button class="play" aria-label="Avvia o ferma">▶</button>
       <div class="info"><b></b><span>anno tipo CTI · Torino</span></div>
@@ -781,7 +783,7 @@ function barraFisica(on) {
     b.querySelector('.play').onclick = () => { if (FIS) { FIS.suona(); aggiornaFisica(); } };
     b.querySelector('input').oninput = e => { if (FIS) { FIS.stato.ora = +e.target.value; FIS.cambia(); } };
   }
-  if (b) b.hidden = !on || st.modo === 'visore' || (typeof eVisore !== 'undefined' && eVisore);
+  if (b) b.hidden = true;                    // dal 16/12 sera niente barra dell'ora: ora più fredda o più calda dell'anno tipo
 }
 let ftGiorno = -1, inqF = null;
 // all'apertura la vista si porta di fronte alla facciata principale (verso sud-sud-ovest), un po' dall'alto
@@ -817,14 +819,11 @@ function legendaFisica() {
   let l = $('#ft-legenda');
   if (st.materia !== 'fisica' || !FIS?.stato.pronta) { l?.remove(); return; }
   if (!l) { l = document.createElement('div'); l.id = 'ft-legenda'; $('#hud').append(l); }
-  const [lo, hi] = FIS.intervallo(), chiave = FIS.stato.ir + FIS.stato.stagione;
+  const chiave = FIS.stato.stagione + FIS.interventi();
   if (l.dataset.k === chiave) return; l.dataset.k = chiave;
-  l.innerHTML = FIS.stato.ir
-    ? `<b>Temperatura della superficie esterna · facciata dell’area 2</b><i style="background:${FIS.gradienteCss()}"></i>
-    <p><span>${lo} °C</span><span>${(lo + hi) / 2} °C</span><span>${hi} °C</span></p>
-    <small>Calcolata: θse = θe + U·(θi − θe)·Rse · grigio = non calcolato · senza infiltrazioni, sole e ponti termici (dati in arrivo) · fonte: relazione E01–E03, anno tipo CTI di Torino</small>`
-    : `<b>Dispersioni di calore · facciata dell’area 2 (41,9 m)</b>
-    <small>Più sbuffi = più watt persi per m² (U·ΔT). Calcolo stazionario, senza sole e ponti termici · fonte: relazione E01–E03, anno tipo CTI</small>`;
+  const ora = FIS.stato.stagione === 'inverno' ? 'l’ora più fredda' : 'l’ora più calda';
+  l.innerHTML = `<b>Dispersioni di calore · facciata dell’area 2 (41,9 m)</b>
+    <small>${FIS.riassunto()} · ${ora} dell’anno tipo CTI di Torino. Più sbuffi = più watt per m² (U·ΔT). Calcolo stazionario, senza sole e ponti termici · fonte: relazione E01–E03</small>`;
 }
 // ------------------------------------------------------------------ Informatica: barra del tempo e sollevamento
 // barra in basso: ▶/❚❚, giorno e ora, cursore su tutto ottobre (con l'andamento delle presenze dei tre edifici
@@ -1658,8 +1657,9 @@ function apriIsola(o) {
   isola.attivo = true; isola.o = o; isola.fase = 'entra'; isola.t = 0;
   fuocoDi(o, _f);
   const pagina = document.createElement('div'); pagina.id = 'isola';
-  pagina.innerHTML = `<div class="barra"><button class="torna">‹ Torna al plastico</button><span>${o === cas ? 'Caserma · modello LOD 3' : 'Facciata dell’area 2 · nuvola di punti'}</span></div>
-    ${o === cas
+  pagina.innerHTML = `<div class="barra"><button class="torna">‹ Torna al plastico</button><span>${o === cas ? 'Caserma · modello LOD 3' : fisO(o) ? 'Facciata dell’area 2 · dispersioni di calore' : 'Facciata dell’area 2 · nuvola di punti'}</span></div>
+    ${fisO(o) ? `<div class="esp fis"><button data-f="stag" type="button"></button><button data-f="int" type="button"></button><button data-f="strati" type="button">Stratigrafia</button></div><p class="riass"></p>`
+      : o === cas
       ? '<div class="esp"><button class="rid" type="button">Esploso ◂</button><input data-r="esp" type="range" min="0" max="1" step="0.01" aria-label="Esploso"></div>'
       : '<div class="esp"><button class="rid" type="button">Punti ◂</button><input data-r="punti" type="range" min="0.08" max="0.6" step="0.01" value="0.22" aria-label="Dimensione dei punti"><button class="muro on" type="button">Muro</button></div>'}
     <p class="aiuto">Un dito gira intorno · pizzico zoom · due dita inclinano</p>`;
@@ -1675,7 +1675,8 @@ function apriIsola(o) {
   // contenuto: stesse geometrie dell'oggetto (nessuna copia dei dati), coordinate del modello
   const gr = new THREE.Group(); isola.gr = gr; isola.strati = [];
   const bordi = new THREE.LineBasicMaterial({ color: 0x2a2622, transparent: true, opacity: .28 });
-  if (o === cas) {
+  if (fisO(o)) gr.add(FIS.contenutoIsola());
+  else if (o === cas) {
     strati.forEach((s, i) => { if (!s) return; const g = new THREE.Group(); g.userData.i = i;
       s.children.forEach(m => { const n = new THREE.Mesh(m.geometry, m.userData.arch); n.add(new THREE.LineSegments(m.userData.bordi.geometry, bordi)); g.add(n); });
       gr.add(g); isola.strati.push(g); });
@@ -1692,7 +1693,7 @@ function apriIsola(o) {
     isola.punti = new THREE.Points(o.punti.geometry, new THREE.PointsMaterial({ size: .22, vertexColors: true })); gr.add(isola.punti);
   }
   gr.position.copy(o.fLoc).negate(); sc.add(gr);                       // centro dell'oggetto = origine della vista
-  const R = Math.max(o.rLoc, 5); isola.R = R;
+  const R = fisO(o) ? 25 * Math.max(1, .9 / (innerWidth / innerHeight)) : Math.max(o.rLoc, 5); isola.R = R;
   const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, R / 50, R * 40); isola.cam = cam;
   // stessa direzione da cui lo si guardava: l'entrata è continua
   const camW = camera.getWorldPosition(new THREE.Vector3()), qm = mondo.getWorldQuaternion(new THREE.Quaternion()).invert();
@@ -1704,6 +1705,7 @@ function apriIsola(o) {
     const cc = new THREE.Vector3(S.caserma.centro[0], 0, -S.caserma.centro[1]).sub(c); if (n.dot(cc) > 0) n.negate();
     isola.dir.copy(n).multiplyScalar(.9).add(new THREE.Vector3(0, .42, 0)).normalize();
   }
+  if (fisO(o)) { const n = FIS.zona.n3; isola.dir.set(n.x * .95, .2, n.z * .95).normalize(); }   // di fronte alla facciata, da fuori
   isola.dist = R / Math.sin(THREE.MathUtils.degToRad(17.5)) * .72;
   cam.position.copy(isola.dir).multiplyScalar(isola.dist * 2.4);
   const ctl = new OrbitControls(cam, r.domElement); isola.ctl = ctl;
@@ -1718,10 +1720,21 @@ function apriIsola(o) {
   const esp = pagina.querySelector('[data-r=esp]'); if (esp) esp.value = $('#esploso').value;
   // barra in basso, uguale a quella dell'Esploso: si riduce a una pastiglia (stessa scelta salvata)
   const barra = pagina.querySelector('.esp'), rid = barra.querySelector('.rid'), nome = o === cas ? 'Esploso' : 'Punti';
+  if (rid) {
   const riduci = v => { barra.classList.toggle('ridotto', v); rid.textContent = nome + (v ? ' ▸' : ' ◂');
     try { localStorage.setItem('comala-esploso-ridotto', v ? '1' : ''); } catch (e) {} };
   rid.onclick = () => riduci(!barra.classList.contains('ridotto'));
   try { if (localStorage.getItem('comala-esploso-ridotto')) riduci(true); } catch (e) {}
+  }
+  if (fisO(o)) {                         // Fisica: stagione, interventi, stratigrafia; sotto, il bilancio del tratto
+    const agg = () => { barra.querySelector('[data-f=stag]').textContent = FIS.stato.stagione === 'inverno' ? 'Inverno' : 'Estate';
+      barra.querySelector('[data-f=int]').textContent = FIS.interventi() ? 'Con interventi' : 'Com’è oggi';
+      pagina.querySelector('.riass').textContent = FIS.riassunto(); aggiornaFisica(); };
+    barra.querySelector('[data-f=stag]').onclick = () => { FIS.vaiStagione(FIS.stato.stagione === 'inverno' ? 'estate' : 'inverno'); agg(); };
+    barra.querySelector('[data-f=int]').onclick = () => { FIS.interventi(!FIS.interventi()); agg(); };
+    barra.querySelector('[data-f=strati]').onclick = () => apriStrati();
+    agg(); FIS.vista.cam = cam; FIS.vista.h = r.domElement.height;
+  }
   // facciata: dimensione dei punti e muro della caserma acceso/spento
   const pt = pagina.querySelector('[data-r=punti]'); if (pt) pt.oninput = () => isola.punti.material.size = +pt.value;
   const mu = pagina.querySelector('.muro'); if (mu) mu.onclick = () => { const on = !mu.classList.contains('on'); mu.classList.toggle('on', on); isola.muro.forEach(m => m.visible = on); };
@@ -1730,10 +1743,45 @@ function apriIsola(o) {
     isola.salva = { pos: camera.position.clone(), tgt: controls.target.clone() };
     isola.da.copy(camera.position); controls.enabled = false;
   }
-  isola.onResize = () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); };
+  isola.onResize = () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); if (fisO(o)) FIS.vista.h = r.domElement.height; };
   addEventListener('resize', isola.onResize);
   isola.prima = performance.now();
   r.setAnimationLoop(passoIsola);
+}
+function fisO(o) { return !!(FIS && o && o === FIS.oggetto.v); }
+// stratigrafia della parete (Fisica): pagina sopra a tutto, disegnata da fisica.js su un canvas
+let strPag = null;
+function apriStrati() {
+  if (!FIS?.stato.pronta || strPag) return;
+  const p = document.createElement('div'); p.id = 'strati';
+  p.innerHTML = `<div class="barra"><button class="torna" type="button">‹ Chiudi</button><span>Stratigrafia della parete · facciata dell’area 2</span></div>
+    <canvas></canvas>
+    <div class="comandi"><button data-s="esp" type="button"></button><button data-s="cap" type="button"></button><button data-s="stag" type="button"></button></div>`;
+  document.body.append(p); strPag = p;
+  const cv = p.querySelector('canvas'), x = cv.getContext('2d');
+  const agg = () => { p.querySelector('[data-s=esp]').textContent = FIS.sezione.esploso ? 'Ricomponi' : 'Esplodi gli strati';
+    p.querySelector('[data-s=esp]').classList.toggle('on', FIS.sezione.esploso);
+    p.querySelector('[data-s=cap]').textContent = FIS.interventi() ? 'Con cappotto 4 cm (ipotesi)' : 'Com’è oggi';
+    p.querySelector('[data-s=cap]').classList.toggle('on', FIS.interventi());
+    p.querySelector('[data-s=stag]').textContent = FIS.stato.stagione === 'inverno' ? 'Inverno' : 'Estate';
+    aggiornaFisica(); isola.el?.querySelector('.esp.fis [data-f=int]')?.dispatchEvent(new Event('aggiorna')); };
+  p.querySelector('[data-s=esp]').onclick = () => { FIS.sezione.esploso = !FIS.sezione.esploso; agg(); };
+  p.querySelector('[data-s=cap]').onclick = () => { FIS.interventi(!FIS.interventi()); agg(); };
+  p.querySelector('[data-s=stag]').onclick = () => { FIS.vaiStagione(FIS.stato.stagione === 'inverno' ? 'estate' : 'inverno'); agg(); };
+  p.querySelector('.torna').onclick = () => { p.classList.remove('su'); setTimeout(() => { p.remove(); strPag = null; }, 350);
+    if (isola.el) { const b = isola.el.querySelector('.esp.fis'); if (b) { b.querySelector('[data-f=stag]').textContent = FIS.stato.stagione === 'inverno' ? 'Inverno' : 'Estate';
+      b.querySelector('[data-f=int]').textContent = FIS.interventi() ? 'Con interventi' : 'Com’è oggi'; isola.el.querySelector('.riass').textContent = FIS.riassunto(); } } };
+  agg(); requestAnimationFrame(() => p.classList.add('su'));
+  let prima = performance.now();
+  const giro = () => {
+    if (strPag !== p) return;
+    const ora = performance.now(), dt = Math.min(.1, (ora - prima) / 1000); prima = ora;
+    const d = Math.min(devicePixelRatio, 2), w = cv.clientWidth, h = cv.clientHeight;
+    if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
+    x.setTransform(d, 0, 0, d, 0, 0); FIS.disegnaStrati(x, w, h, dt);
+    requestAnimationFrame(giro);
+  };
+  giro();
 }
 function chiudiIsola() {
   if (!isola.attivo || isola.fase === 'esce') return;
@@ -1761,7 +1809,7 @@ function passoIsola() {
       fuocoDi(isola.o, _f); controls.target.lerp(_f, Math.min(1, e * 1.5));
       camera.position.lerpVectors(isola.da, _f.clone().add(isola.da.clone().sub(_f).multiplyScalar(.25)), e);
     }
-    if (isola.t >= 1) { isola.fase = 'dentro'; ctl.enabled = true; ctl.autoRotate = true; if (st.modo === 'anteprima') mondo.visible = false; }
+    if (isola.t >= 1) { isola.fase = 'dentro'; ctl.enabled = true; ctl.autoRotate = !fisO(isola.o); if (st.modo === 'anteprima') mondo.visible = false; }
   } else if (isola.fase === 'esce') {
     isola.t = Math.min(1, isola.t + dt / 1.2); const e = ease(isola.t);
     // «esce dal COMALA»: la vista isolata si allontana e svanisce, quella del plastico torna dov'era
@@ -1784,6 +1832,7 @@ function passoIsola() {
 function fineIsola() {
   const r = isola.r; r.setAnimationLoop(null);
   removeEventListener('resize', isola.onResize);
+  if (FIS) FIS.vista.cam = null;
   isola.ctl.dispose(); r.dispose(); r.forceContextLoss(); isola.el.remove();          // libera la memoria grafica (iPad)
   if (st.modo === 'anteprima') { controls.enabled = true; mondo.visible = true; }
   Object.assign(isola, { attivo: false, o: null, fase: null, el: null, r: null, sc: null, cam: null, ctl: null, gr: null, strati: [], muro: [], punti: null });

@@ -218,6 +218,7 @@ function mostraMateriali() {              // con gli infrarossi spenti la copia 
 const _c = new Float32Array(5);
 export function aggiorna(dt, forza) {
   if (!stato.pronta) return;
+  passoIsolaVisore();
   tempo += dt;
   if (stato.play) {                        // un'ora ogni 0,45 s: la giornata scorre, i colori e gli sbuffi la seguono
     accumulo += dt; stato.ora += dt / .45;
@@ -234,8 +235,9 @@ export function aggiorna(dt, forza) {
   if (emis) {
     const u = emis.mat.uniforms; u.uT.value = tempo; u.uSegno.value = segno; dens.forEach((d, i) => u.uDens.value[i] = d);
     u.uCol.value.set(segno > 0 ? '#ff9a3d' : '#ff5a4a'); u.uCol2.value.set(segno > 0 ? '#ffe9b0' : '#ffc2a8');
-    const cam = C.occhio(); pts.getWorldScale(_ws ??= new T.Vector3());      // dimensione in unità del modello: nel visore il mondo è in metri
-    u.uScala.value = cam.projectionMatrix.elements[5] * (C.altezza() / 2) * .8 * Math.min(1, cam.aspect * 1.4) * _ws.x;
+    // dimensione in unità del modello: nel visore il mondo è in metri; nella facciata isolata la vista è un'altra
+    const cam = vista.cam || C.occhio(), sc = vista.cam ? 1 : pts.getWorldScale(_ws ??= new T.Vector3()).x;
+    u.uScala.value = cam.projectionMatrix.elements[5] * ((vista.cam ? vista.h : C.altezza()) / 2) * .8 * Math.min(1, cam.aspect * 1.4) * sc;
   }
 }
 export function interventi(v) {           // un solo interruttore: vetri basso-emissivi + cappotto 4 cm (ipotesi)
@@ -243,6 +245,7 @@ export function interventi(v) {           // un solo interruttore: vetri basso-e
   stato.vetri = v ? 2 : 0; stato.cappotto = !!v; stato.persiane = false; cambia();
 }
 let _ws = null;
+export const vista = { cam: null, h: 0 };    // vista della facciata isolata (telefono), se aperta
 export function cambia() { ricalcola = true; quandoCambia?.(); }
 export function etichetta() {
   const d = Math.floor(stato.giorno), h = Math.floor(stato.ora) % 24;
@@ -273,3 +276,213 @@ export function leggi(mesh) {
 export const visibili = () => oggetto.v ? [oggetto.v] : [];
 export function toccabili() { return visibili(); }
 export const nomeDi = () => 'Caserma · infrarossi';
+
+
+// ------------------------------------------------------------------ facciata isolata (telefono e iPad)
+// solo il tratto dell'area 2: la caserma tagliata da 6 piani attorno alla facciata (stesse geometrie, nessuna copia
+// dei dati) e gli sbuffi (stessi punti, stesso materiale). Coordinate del modello, come la vista isolata della caserma.
+export function contenutoIsola() {
+  const { o3, t3, n3, dOut } = zona, so = t3.dot(o3), no = n3.dot(o3);
+  const piani = [new T.Plane(t3.clone(), -(so + 21 - 22.5)), new T.Plane(t3.clone().negate(), so + 21 + 22.5),
+    new T.Plane(n3.clone(), -(no + dOut - 9)), new T.Plane(n3.clone().negate(), no + dOut + 4)];
+  piani.forEach(p => p.translate(zona.centro.clone().negate()));     // i piani sono nel mondo: la vista isolata ha l'origine al centro della facciata
+  const gr = new T.Group(), copie = new Map(), cont = oggetto.v.contenuto;
+  cont.traverse(m => {
+    if (!m.isMesh || m === pts) return;
+    for (let x = m; x; x = x.parent) if (x === zona.ir) return;
+    let mm = copie.get(m.material);
+    if (!mm) { mm = m.material.clone(); mm.clippingPlanes = piani; mm.clipShadows = true; copie.set(m.material, mm); }
+    gr.add(new T.Mesh(m.geometry, mm));
+  });
+  const p = new T.Points(pts.geometry, pts.material); p.frustumCulled = false; p.renderOrder = 5; gr.add(p);
+  return gr;
+}
+// visore (17/12): «Isola» mostra solo il tratto dell'area 2, ritagliato e grande, al posto dell'intero edificio.
+// I piani di taglio sono nelle coordinate del plastico e si riportano nel mondo a ogni fotogramma (l'oggetto si muove).
+let iv = null;
+export function isolaVisore(on) {
+  const o = oggetto.v; if (!o) return;
+  if (!on) { if (iv) { o.pivot.remove(iv.g); o.contenuto.visible = true; iv = null; } return; }
+  if (iv) return;
+  const { o3, t3, n3, dOut } = zona, so = t3.dot(o3), no = n3.dot(o3);
+  const loc = [new T.Plane(t3.clone(), -(so + 21 - 22.5)), new T.Plane(t3.clone().negate(), so + 21 + 22.5),
+    new T.Plane(n3.clone(), -(no + dOut - 9)), new T.Plane(n3.clone().negate(), no + dOut + 4)];
+  const piani = loc.map(p => p.clone()), g = new T.Group(), copie = new Map();
+  o.contenuto.traverse(m => {
+    if (!m.isMesh || m === pts) return;
+    for (let x = m; x; x = x.parent) if (x === zona.ir) return;
+    let mm = copie.get(m.material);
+    if (!mm) { mm = m.material.clone(); mm.clippingPlanes = piani; copie.set(m.material, mm); }
+    const c = new T.Mesh(m.geometry, mm); m.updateWorldMatrix(true, false);
+    c.matrix.copy(o.contenuto.matrixWorld).invert().multiply(m.matrixWorld); c.matrix.decompose(c.position, c.quaternion, c.scale);
+    c.castShadow = c.receiveShadow = true; g.add(c);
+  });
+  const p = new T.Points(pts.geometry, pts.material); p.frustumCulled = false; p.renderOrder = 5; g.add(p);
+  g.position.set(-zona.centro.x, 0, -zona.centro.z);           // il centro del tratto va sul perno (e sulla maniglia)
+  o.pivot.add(g); o.contenuto.visible = false;
+  iv = { g, loc, piani };
+}
+function passoIsolaVisore() {
+  if (!iv) return;
+  iv.g.updateWorldMatrix(true, false);
+  iv.piani.forEach((p, i) => p.copy(iv.loc[i]).applyMatrix4(iv.g.matrixWorld));
+}
+const CLASSI_Q = ['vetro_p1', 'vetro_pt', 'telaio', 'porta', 'parete'];
+export function bilancio() {             // potenza attraverso il tratto, in kW (positiva = persa verso l'esterno)
+  const a = D.aree || {}; let fin = 0, muro = 0;
+  for (const c of CLASSI_Q) { const w = qDi(c) * (a[c] || 0) / 1000; if (c === 'parete') muro += w; else fin += w; }
+  return { tot: fin + muro, finestre: fin, muro };
+}
+export function riassunto() {
+  const b = bilancio(), v = b.tot >= 0 ? 'perde' : 'riceve';
+  return `${etichetta()} · il tratto ${v} ${f1(Math.abs(b.tot))} kW (finestre e porte ${f1(Math.abs(b.finestre))}, muro ${f1(Math.abs(b.muro))})`;
+}
+
+// ------------------------------------------------------------------ stratigrafia della parete (E02)
+// sezione orizzontale in scala, strati esplosi con i nomi, profilo di temperatura stazionario e flusso di calore
+const SV = { esp: 0, cap: 0, part: [], acc: 0 };     // valori animati
+export const sezione = { esploso: false };
+const STILI = { 'Intonaco interno': ['#efe4cf', 'punti'], 'Mattoni pieni': ['#b5532f', 'mattoni'], 'Intonaco esterno': ['#d9cdb5', 'punti'],
+  'Isolante (cappotto)': ['#f3d36b', 'onde'], 'Intonaco nuovo': ['#e6ddcb', 'punti'] };
+export function stratiAttivi() { return stato.cappotto ? D.strati.cap : D.strati.atto; }
+export function profilo(conCap = stato.cappotto) {       // temperature alle interfacce, da dentro a fuori
+  const L = conCap ? D.strati.cap : D.strati.atto, Ri = D.strati.Rsi, Re = D.strati.Rse;
+  const R = Ri + L.reduce((s, x) => s + x.s / 100 / x.l, 0) + Re, U = 1 / R, ti = tiOra(), te = teOra(), q = U * (ti - te);
+  const th = [ti]; let t = ti - q * Ri; th.push(t);
+  for (const x of L) { t -= q * x.s / 100 / x.l; th.push(t); }
+  th.push(te); return { U, q, th, ti, te };
+}
+function colT(t, lo, hi) {               // da freddo (azzurro) a caldo (arancio)
+  const k = Math.min(1, Math.max(0, (t - lo) / Math.max(1, hi - lo)));
+  const a = [96, 165, 250], b = [251, 146, 60];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k)).join(',')})`;
+}
+function trama(x, tipo, x0, y0, w, h) {
+  x.save(); x.beginPath(); x.rect(x0, y0, w, h); x.clip(); x.lineWidth = 1;
+  if (tipo === 'mattoni') {
+    x.strokeStyle = 'rgba(255,235,220,.35)'; const hm = 14;
+    for (let y = y0, r = 0; y < y0 + h; y += hm, r++) { x.beginPath(); x.moveTo(x0, y); x.lineTo(x0 + w, y); x.stroke();
+      for (let xx = x0 + (r % 2 ? w / 4 : w / 2); xx < x0 + w; xx += w / 2) { x.beginPath(); x.moveTo(xx, y); x.lineTo(xx, y + hm); x.stroke(); } }
+  } else if (tipo === 'onde') {
+    x.strokeStyle = 'rgba(120,80,0,.45)';
+    for (let y = y0 + 6; y < y0 + h; y += 9) { x.beginPath(); for (let xx = 0; xx <= w; xx += 2) x.lineTo(x0 + xx, y + 3 * Math.sin(xx / Math.max(2, w) * Math.PI * 4)); x.stroke(); }
+  } else {
+    x.fillStyle = 'rgba(0,0,0,.12)';
+    for (let i = 0; i < w * h / 60; i++) { const a = (i * 97.13) % 1, b = (i * 57.71) % 1; x.fillRect(x0 + ((i * 13.7) % w), y0 + ((i * 29.3 + i * a * 7) % h), 1.4, 1.4 + b); }
+  }
+  x.restore();
+}
+const fc = (v, n = 1) => (Math.round(v * 10 ** n) / 10 ** n).toFixed(n).replace('.', ',');
+function aCapo(x, t, W) {                           // righe che stanno in W con il font attuale
+  const out = []; let r = '';
+  for (const p of t.split(' ')) { const prova = r ? r + ' ' + p : p; if (x.measureText(prova).width > W && r) { out.push(r); r = p; } else r = prova; }
+  if (r) out.push(r); return out;
+}
+export function disegnaStrati(x, W, H, dt, suFondo) {
+  if (!D?.strati) return;
+  const k = 1 - Math.exp(-dt * 4);
+  SV.esp += ((sezione.esploso ? 1 : 0) - SV.esp) * k; SV.cap += ((stato.cappotto ? 1 : 0) - SV.cap) * k;
+  const e = SV.esp, L = D.strati.cap, P = profilo(SV.cap > .5), inverno = P.ti > P.te;
+  const stretto = W < 560, fs = stretto ? 12 : 14;
+  if (!suFondo) x.clearRect(0, 0, W, H);
+  // intestazione
+  x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+  x.fillStyle = '#f2f5f8'; x.font = `600 ${stretto ? 16 : 19}px "IBM Plex Sans", system-ui, sans-serif`;
+  x.fillText('Parete MLP01 · muratura in mattoni pieni', 0, 22);
+  x.fillStyle = '#9aa7b4'; x.font = `400 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+  x.fillText((SV.cap > .5 ? 'con cappotto 4 cm (ipotesi)' : 'com’è oggi') + ` · U ${fc(P.U, 3)} W/(m²K) · ${stretto ? 'sezione in scala' : 'sezione orizzontale in scala'}`, 0, 22 + fs + 6);
+  // geometria della sezione
+  const righeN = 3, top = 64 + righeN * (fs * 2 + 12), bot = H - (stretto ? 122 : 84), hS = bot - top;
+  const muro = W * (stretto ? .5 : .46), kx = muro / 45, gap = e * (stretto ? 16 : 26);
+  const sp = L.map((s, i) => s.s * kx * (s.nuovo ? SV.cap : 1));
+  const tot = sp.reduce((a, b) => a + b, 0) + gap * (L.filter((s, i) => sp[i] > .5).length - 1);
+  const x0 = (W - tot) / 2, aria = Math.min(60, x0 - 8);
+  // ambienti: interno a sinistra, esterno a destra
+  const gi = x.createLinearGradient(0, 0, x0, 0); gi.addColorStop(0, colT(P.ti, 0, 30).replace('rgb', 'rgba').replace(')', ',.05)')); gi.addColorStop(1, colT(P.ti, 0, 30).replace('rgb', 'rgba').replace(')', ',.28)'));
+  x.fillStyle = gi; x.fillRect(0, top, x0, hS);
+  const xe = x0 + tot, ge = x.createLinearGradient(xe, 0, W, 0); ge.addColorStop(0, colT(P.te, 0, 30).replace('rgb', 'rgba').replace(')', ',.28)')); ge.addColorStop(1, colT(P.te, 0, 30).replace('rgb', 'rgba').replace(')', ',.05)'));
+  x.fillStyle = ge; x.fillRect(xe, top, W - xe, hS);
+  x.fillStyle = '#f2f5f8'; x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+  x.fillText('INTERNO', 4, top + 18); x.textAlign = 'right'; x.fillText('ESTERNO', W - 4, top + 18);
+  x.font = `400 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = '#cfd6dd';
+  x.textAlign = 'left'; x.fillText(`θi ${fc(P.ti)} °C`, 4, top + 18 + fs + 4); x.textAlign = 'right'; x.fillText(`θe ${fc(P.te)} °C`, W - 4, top + 18 + fs + 4);
+  // strati
+  const xs = []; let cx = x0;
+  L.forEach((s, i) => {
+    const w = sp[i]; xs.push([cx, w]); if (w <= .5) return;
+    const [col, tipo] = STILI[s.nome] || ['#ccc', 'punti'];
+    x.globalAlpha = s.nuovo ? Math.min(1, SV.cap * 1.4) : 1;
+    x.fillStyle = col; x.fillRect(cx, top, w, hS); trama(x, tipo, cx, top, w, hS);
+    x.strokeStyle = 'rgba(0,0,0,.35)'; x.strokeRect(cx + .5, top + .5, w - 1, hS - 1); x.globalAlpha = 1;
+    cx += w + gap;
+  });
+  // quote sotto la sezione (righe alternate per gli strati sottili)
+  x.strokeStyle = '#9aa7b4'; x.fillStyle = '#cfd6dd'; x.font = `500 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; x.textAlign = 'center';
+  let riga = 0;
+  L.forEach((s, i) => { const [a, w] = xs[i]; if (w <= .5) return;
+    const y = bot + 16 + (w < 30 ? (riga++ % 2) * (fs + 4) : 0);
+    x.globalAlpha = s.nuovo ? SV.cap : 1;
+    x.beginPath(); x.moveTo(a, bot + 4); x.lineTo(a, y - 4); x.moveTo(a + w, bot + 4); x.lineTo(a + w, y - 4); x.moveTo(a, y - 8); x.lineTo(a + w, y - 8); x.stroke();
+    x.fillText(fc(s.s, 0) + ' cm', a + w / 2, y + 6); x.globalAlpha = 1; });
+  x.fillStyle = '#9aa7b4'; x.textAlign = 'left';
+  const totT = `totale ${fc(L.reduce((t, s, i) => t + (s.nuovo ? s.s * SV.cap : s.s), 0), 0)} cm`;
+  if (xe + 12 + x.measureText(totT).width < W - 2) x.fillText(totT, xe + 12, bot + 22);
+  else { x.textAlign = 'right'; x.fillText(totT, W - 2, bot + 16 + 2 * (fs + 4) + 8); }
+  // nomi degli strati (esploso): sopra la sezione, su due righe, con la linea di richiamo
+  if (e > .02) {
+    x.globalAlpha = e; x.textAlign = 'center';
+    let n = 0;
+    L.forEach((s, i) => { const [a, w] = xs[i]; if (w <= .5) return;
+      const y = top - 10 - (n++ % righeN) * (fs * 2 + 10), cxm = a + w / 2, lam = `λ ${fc(s.l, 3)} W/(mK)`;
+      x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+      const mw = Math.max(x.measureText(s.nome).width, x.measureText(lam).width) / 2 + 2, tx = Math.min(W - mw, Math.max(mw, cxm));   // il nome resta dentro il disegno
+      x.strokeStyle = 'rgba(207,214,221,.6)'; x.beginPath(); x.moveTo(cxm, y + 4); x.lineTo(cxm, top); x.stroke();
+      x.fillStyle = '#f2f5f8'; x.fillText(s.nome, tx, y - fs - 2);
+      x.fillStyle = '#9aa7b4'; x.font = `400 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; x.fillText(lam, tx, y + 1); });
+    x.globalAlpha = 1;
+  }
+  // profilo di temperatura: aria interna → superficie interna → strati → superficie esterna → aria esterna
+  const lo = Math.min(P.ti, P.te) - 3, hi = Math.max(P.ti, P.te) + 3, Y = t => bot - 14 - (t - lo) / (hi - lo) * (hS - 50);
+  const visti = L.map((s, i) => sp[i] > .5);
+  // P.th: [θi, θsi, dopo lo strato 1, dopo lo strato 2, …, θe]; negli spazi dell'esploso la temperatura resta quella
+  const pts2 = [[x0 - aria, P.th[0]]]; let th = P.th[1];
+  L.forEach((s, i) => { const [a, w] = xs[i]; if (!visti[i]) return; pts2.push([a, th]); th = i + 2 < P.th.length - 1 ? P.th[i + 2] : th; pts2.push([a + w, th]); });
+  pts2.push([xe + aria, P.te]);
+  x.save(); x.shadowColor = 'rgba(255,255,255,.6)'; x.shadowBlur = 8; x.strokeStyle = '#ffffff'; x.lineWidth = 2.5; x.beginPath();
+  pts2.forEach(([a, t], i) => i ? x.lineTo(a, Y(t)) : x.moveTo(a, Y(t))); x.stroke(); x.restore();
+  x.fillStyle = '#fff'; pts2.slice(1, -1).forEach(([a, t]) => { x.beginPath(); x.arc(a, Y(t), 3, 0, 7); x.fill(); });
+  x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = '#fff';
+  const si = pts2[1], se = pts2[pts2.length - 2];
+  const tSi = `θsi ${fc(si[1])} °C`, tSe = `θse ${fc(se[1])} °C`;
+  if (si[0] - 6 - x.measureText(tSi).width > 2) { x.textAlign = 'right'; x.fillText(tSi, si[0] - 6, Y(si[1]) - 8); }
+  else { x.textAlign = 'left'; x.fillText(tSi, 2, Y(si[1]) - 12 - fs); }
+  if (se[0] + 6 + x.measureText(tSe).width < W - 2) { x.textAlign = 'left'; x.fillText(tSe, se[0] + 6, Y(se[1]) - 8); }
+  else { x.textAlign = 'right'; x.fillText(tSe, W - 2, Y(se[1]) - 12 - fs); }
+  // flusso di calore: particelle che attraversano la parete, più fitte con più watt, colorate con la temperatura
+  const verso = inverno ? 1 : -1, qa = Math.abs(P.q), nObb = Math.min(90, Math.round(qa * 1.6)), vel = 40 + qa * 2.2;
+  SV.acc += dt * nObb / ((xe + aria - (x0 - aria)) / vel);
+  while (SV.acc > 1) { SV.acc -= 1; SV.part.push({ x: verso > 0 ? x0 - aria : xe + aria, y: top + 26 + Math.random() * (hS - 60), v: vel * (.85 + Math.random() * .3) }); }
+  const tA = xx => { for (let i = 1; i < pts2.length; i++) if (xx <= pts2[i][0]) { const [a, ta] = pts2[i - 1], [b, tb] = pts2[i]; return ta + (tb - ta) * ((xx - a) / Math.max(1e-3, b - a)); } return P.te; };
+  SV.part = SV.part.filter(p => { p.x += verso * p.v * dt; return p.x > x0 - aria - 2 && p.x < xe + aria + 2; });
+  for (const p of SV.part) {
+    const f = Math.min(1, Math.min(p.x - (x0 - aria), xe + aria - p.x) / 18);
+    x.globalAlpha = .85 * f; x.fillStyle = colT(tA(p.x), lo, hi);
+    x.beginPath(); x.moveTo(p.x + verso * 7, p.y); x.lineTo(p.x - verso * 3, p.y - 4); x.lineTo(p.x - verso * 3, p.y + 4); x.closePath(); x.fill();
+  }
+  x.globalAlpha = 1;
+  // in basso: il conto
+  x.textAlign = 'left'; x.fillStyle = '#f2f5f8'; x.font = `600 ${fs + 1}px "IBM Plex Sans", system-ui, sans-serif`;
+  const qt = `q = U·(θi − θe) = ${fc(P.U, 3)} × (${fc(P.ti)} − ${P.te < 0 ? '(' + fc(P.te) + ')' : fc(P.te)}) = ${fc(Math.abs(P.q), 0)} W/m² ${inverno ? 'verso l’esterno' : 'verso l’interno'}`;
+  const qL = aCapo(x, qt, W);
+  x.font = `400 ${fs - 2}px "IBM Plex Sans", system-ui, sans-serif`;
+  const nota = 'Calcolo stazionario, Rsi 0,13 e Rse 0,04 m²K/W. Fonte: ' + D.strati.fonte + (SV.cap > .5 ? ' · ' + D.strati.fonte_cap : '');
+  let nL = aCapo(x, nota, W);
+  if (nL.length > 2) { nL = nL.slice(0, 2); let r = nL[1]; while (r && x.measureText(r + '…').width > W) r = r.slice(0, -1); nL[1] = r + '…'; }
+  const lq = fs + 6, ln = fs + 1;                       // il conto e la fonte stanno in fondo, a capo se lo spazio è stretto
+  let y = H - 4 - nL.length * ln - qL.length * lq - 2;
+  x.fillStyle = '#f2f5f8'; x.font = `600 ${fs + 1}px "IBM Plex Sans", system-ui, sans-serif`;
+  qL.forEach(r => { y += lq; x.fillText(r, 0, y); });
+  x.fillStyle = '#8593a0'; x.font = `400 ${fs - 2}px "IBM Plex Sans", system-ui, sans-serif`;
+  y += 2;
+  nL.forEach(r => { y += ln; x.fillText(r, 0, y); });
+}
