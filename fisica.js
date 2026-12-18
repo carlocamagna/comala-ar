@@ -378,12 +378,12 @@ function aCapo(x, t, W) {                           // righe che stanno in W con
   for (const p of t.split(' ')) { const prova = r ? r + ' ' + p : p; if (x.measureText(prova).width > W && r) { out.push(r); r = p; } else r = prova; }
   if (r) out.push(r); return out;
 }
-export function disegnaStrati(x, W, H, dt, suFondo) {
+export function disegnaStrati(x, W, H, dt, suFondo, nomi = false, largo = false) {   // nomi: etichette degli strati sempre visibili (riquadro «Stratigrafia», 18/12)
   if (!D?.strati) return;
   const k = 1 - Math.exp(-dt * 4);
   SV.esp += ((sezione.esploso ? 1 : 0) - SV.esp) * k; SV.cap += ((stato.cappotto ? 1 : 0) - SV.cap) * k;
   const e = SV.esp, L = D.strati.cap, P = profilo(SV.cap > .5), inverno = P.ti > P.te;
-  const stretto = W < 560, fs = stretto ? 12 : 14;
+  const stretto = !largo && W < 560, fs = stretto ? 12 : 14;
   if (!suFondo) x.clearRect(0, 0, W, H);
   // intestazione
   x.textBaseline = 'alphabetic'; x.textAlign = 'left';
@@ -429,8 +429,9 @@ export function disegnaStrati(x, W, H, dt, suFondo) {
   if (xe + 12 + x.measureText(totT).width < W - 2) x.fillText(totT, xe + 12, bot + 22);
   else { x.textAlign = 'right'; x.fillText(totT, W - 2, bot + 16 + 2 * (fs + 4) + 8); }
   // nomi degli strati (esploso): sopra la sezione, su due righe, con la linea di richiamo
-  if (e > .02) {
-    x.globalAlpha = e; x.textAlign = 'center';
+  const eN = nomi ? 1 : e;
+  if (eN > .02) {
+    x.globalAlpha = eN; x.textAlign = 'center';
     let n = 0;
     L.forEach((s, i) => { const [a, w] = xs[i]; if (w <= .5) return;
       const y = top - 10 - (n++ % righeN) * (fs * 2 + 10), cxm = a + w / 2, lam = `λ ${fc(s.l, 3)} W/(mK)`;
@@ -755,6 +756,8 @@ export function sezione3D(opz = {}) {
   const filo = new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .85, depthTest: false, toneMapped: false });
   Z.lbT = cartello(1.3, .44);   /* 18/12: scritte più piccole */ Z.lbT.userData.asta = asta3(filo, .005); Z.lbT.userData.punto = new T.Mesh(new T.SphereGeometry(.022, 10, 8), filo);
   Z.lbT.userData.asta.renderOrder = Z.lbT.userData.punto.renderOrder = 19; g.add(Z.lbT, Z.lbT.userData.asta, Z.lbT.userData.punto);
+  Z.lbI = cartello(1.7, .66); g.add(Z.lbI);      // 18/12: elemento toccato, con i dati tecnici (3 righe)
+  Z.tI = cartello(.9, .36); Z.tE = cartello(.9, .36); g.add(Z.tI, Z.tE);   // temperatura dell'aria interna ed esterna
   // fascia di luce sul taglio dello strato presentato (gli strati da 1-2 cm da soli si vedrebbero poco)
   const mA = () => new T.MeshBasicMaterial({ color: 0xfff3d6, transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
   Z.alone = new T.Group(); Z.alone.visible = false; g.add(Z.alone);
@@ -816,6 +819,16 @@ export function passoSezione(dt) {
   const pL = sez.finestra ? pV : pM, mostraL = !PR.coda.length;
   Z.linea.forEach((m, i) => { m.visible = mostraL && i < pL.length - 1; if (m.visible) tra(m, [pL[i][0], Y(pL[i][1]), .05], [pL[i + 1][0], Y(pL[i + 1][1]), .05]); });
   Z.nodi.forEach((m, i) => { m.visible = mostraL && i < pL.length - 2; if (m.visible) m.position.set(pL[i + 1][0], Y(pL[i + 1][1]), .05); });
+  {                                              // 18/12: temperatura dell'aria ai due capi del profilo (θi dentro, θe fuori)
+    let K = Math.min(sez.scala, 1.15) * .9;
+    if (C.visore?.()) { const o = C.occhio?.(), w = new T.Vector3(0, 2, 0); Z.g.localToWorld(w);
+      if (o) K = Math.min(1.5, Math.max(.6, new T.Vector3().setFromMatrixPosition(o.matrixWorld).distanceTo(w) / 3.6)); }
+    for (const [lb, nome, t, xx, caldo] of [[Z.tI, 'Interno · θi', ti, Xa + .45, ti >= te], [Z.tE, 'Esterno · θe', te, Xb - .45, te > ti]]) {
+      lb.visible = mostraL; if (!lb.visible) continue;
+      scriviCartello(lb, [[nome, .8, '#cfd6dd', 500], [`${fc(t)} °C`, 1.15, caldo ? '#fbbf77' : '#93c5fd', 700]]);
+      lb.scale.set(lb.userData.w * K, lb.userData.h * K, 1); lb.center.set(.5, 0); lb.position.set(xx, Y(t) + .12, .05);
+    }
+  }
   // puntini di calore: zone (muro sotto, vetro, muro sopra) con densità proporzionale a q
   const zone = sez.finestra ? [[.12, DAV - .07, P.q, pM], [DAV + .12, ARC - .12, qg, pV], [ARC + .07, HS - .15, P.q, pM]] : [[.15, HS - .15, P.q, pM]];
   zone.forEach(([y0, y1, q], i) => {
@@ -876,13 +889,24 @@ function voci(quali) {                           // elementi da presentare, dall
 }
 export const spessoreVisto = () => Z.xe || .44;     // larghezza della parete come si vede (con l'esploso)
 export function presenta(quali = 'tutto', ritardo = 0) { if (!Z.g) return; PR.coda = voci(quali); PR.tot = PR.coda.length; PR.t = -ritardo; }   // solo con gli strati esplosi (richiesta dell'utente)
-export function toccaSezione(ray) {             // tocco su uno strato (o sul vetro): nome e spessore per 2,5 s
-  if (!Z.g || !sezione.esploso) return false;
-  const h = ray.intersectObjects([...Z.lay], true).find(x => x.object.visible); if (!h) return false;
+export const strati3D = () => Z.g ? Z.lay : [];
+export function toccaSezione(ray) {             // 18/12: tocco su uno strato (o sul vetro): dati tecnici per 6 s, anche senza esploso
+  if (!Z.g) return false;
+  const h = ray.intersectObjects([...Z.lay], true).find(x => { for (let o = x.object; o; o = o.parent) if (!o.visible) return false; return true; }); if (!h) return false;
   PR.tot = 1;
-  if (h.object.userData.vetro) PR.coda = [{ vetro: true, dur: 2.5 }];
-  else { const i = Z.lay.findIndex(l => { let o = h.object; while (o) { if (o === l) return true; o = o.parent; } return false; }); if (i < 0) return false; PR.coda = [{ i, dur: 2.5 }]; }
+  if (h.object.userData.vetro) PR.coda = [{ vetro: true, info: true, dur: 6 }];
+  else { const i = Z.lay.findIndex(l => { let o = h.object; while (o) { if (o === l) return true; o = o.parent; } return false; }); if (i < 0) return false; PR.coda = [{ i, info: true, dur: 6 }]; }
   PR.t = 0; return true;
+}
+export function datiElemento(v) {                // righe del cartello dell'elemento toccato (valori della relazione E02/E03)
+  const P = profilo(stato.cappotto), TV = D.tecnici.vetri[stato.vetri === 2 ? 'S2' : 'atto'];
+  if (v.vetro) {
+    const Ug = uDi('vetro_pt'), q = Ug * (P.ti - P.te), F = D.tecnici.finestra[stato.vetri === 2 ? 'S2' : 'atto'];
+    return [stato.vetri === 2 ? 'Vetro basso-emissivo' : 'Vetrocamera 4-12-4', `Ug ${fc(Ug, 2)} · Uw ${fc(F.Uw, 2)} W/(m²K)`, `θ vetro ${fc(P.ti - q * D.strati.Rsi)} → ${fc(P.te + q * D.strati.Rse)} °C`];
+  }
+  const att = stratiAttivi(), s = D.strati.cap[v.i], j = att.findIndex(x => x === s || (x.nome === s.nome && !!x.nuovo === !!s.nuovo)) + 1;
+  return [`${NOMI3[s.nome] || s.nome} · ${fc(s.s, 0)} cm`, `λ ${fc(s.l, 3)} · R ${fc(s.s / 100 / s.l, 3)} m²K/W`,
+    j > 0 ? `θ ${fc(P.th[j])} → ${fc(P.th[j + 1])} °C` : 'strato non presente oggi'];
 }
 function fantasma(i, o) {                        // strato reso trasparente (o < 1) mentre se ne presenta un altro
   const m = Z.lay[i]?.userData.mat; if (!m) return;
@@ -893,13 +917,14 @@ function luce(i, k) {                            // lo strato i si illumina (k d
   Z.lay[i]?.traverse(o => { if (o.isMesh && o.material === m0) { o.material.emissive.setRGB(1, .95, .8); o.material.emissiveIntensity = .07 * k; } });
 }
 function passoPresenta(dt) {
-  const lb = Z.lbT, a = lb.userData.asta, p = lb.userData.punto;
+  let lb = Z.lbT; const a = lb.userData.asta, p = lb.userData.punto;
   if (Z.accesi) { Z.lay.forEach((_, i) => { luce(i, 0); fantasma(i, 1); Z.lay[i].position.z = 0; }); Z.accesi = false; }
-  if (!sezione.esploso) PR.coda = [];
-  const v = PR.coda[0];
+  if (!sezione.esploso) PR.coda = PR.coda.filter(x => x.info);
+  const v = PR.coda[0]; Z.lbI.visible = false;
   if (!v) { lb.visible = a.visible = p.visible = Z.alone.visible = false; return; }
   const dur = v.dur || PR.dur; PR.t += dt;
   if (PR.t < 0) { PR.t += dt; lb.visible = a.visible = p.visible = Z.alone.visible = false; return; }
+  if (v.info && !sezione.esploso && !v.vetro && D.strati.cap[v.i].nuovo && !stato.cappotto) { PR.coda.shift(); return; }
   const k = Math.min(1, PR.t / .4, (dur - PR.t) / .4);
   let xx, testo;
   if (v.vetro) {
@@ -917,7 +942,9 @@ function passoPresenta(dt) {
   velo.material.opacity = .12 * k; velo.scale.set(wA, hA, 1); velo.position.set(xx, (y0A + y1A) / 2, .012);
   for (const [b, sx] of [[b1, -1], [b2, 1]]) { b.material.opacity = .95 * k; b.scale.set(.014, hA, 1); b.position.set(xx + sx * wA / 2, (y0A + y1A) / 2, .014); }
   const colS = v.vetro ? '#bfe3f0' : (STILI[D.strati.cap[v.i].nome] || ['#ccc'])[0];
-  scriviCartello(lb, [[testo[0], 1, '#ffffff', 650], [testo[1], 1.05, '#9fd6ea', 700]], { barra: colS });
+  if (v.info) { lb.visible = false; lb = Z.lbI; const r = datiElemento(v);
+    scriviCartello(lb, [[r[0], 1, '#ffffff', 650], [r[1], .9, '#9fd6ea', 600], [r[2], .9, '#fbbf77', 600]], { barra: colS }); }
+  else scriviCartello(lb, [[testo[0], 1, '#ffffff', 650], [testo[1], 1.05, '#9fd6ea', 700]], { barra: colS });
   let K = Math.min(sez.scala, 1.15); const yy = v.vetro ? 2.25 : 2.0, xl = Z.xe / 2;
   if (C.visore?.()) {                            // nel visore il cartello ha sempre la stessa grandezza apparente
     const o = C.occhio?.(), w = new T.Vector3(xl, yy + .5, .35); lb.parent.localToWorld(w);
@@ -937,8 +964,10 @@ export function testoSezione() {
   const via = P.q >= 0 ? 'escono' : 'entrano', domani = interventi();
   const altro = (() => { const s = { v: stato.vetri, c: stato.cappotto }; stato.vetri = domani ? 0 : 2; stato.cappotto = !domani;
     const P2 = profilo(stato.cappotto), q2 = sez.finestra ? uDi('vetro_pt') * (P2.ti - P2.te) : P2.q; stato.vetri = s.v; stato.cappotto = s.c; return q2; })();
-  const q = sez.finestra ? qg : P.q;
+  const q = sez.finestra ? qg : P.q, U = sez.finestra ? Ug : P.U, dT = P.ti - P.te;
   return {
+    ti: `${fc(P.ti)} °C`, te: `${fc(P.te)} °C`, dt: `${fc(dT)} K`,
+    formula: `q = ${sez.finestra ? 'Ug' : 'U'}·ΔT = ${fc(U, sez.finestra ? 2 : 3)} × ${fc(Math.abs(dT))}`,
     num: f(q), cosa: `${via} ${sez.finestra ? 'dal vetro' : 'dal muro'} per ogni m²` + (sez.finestra ? ` (muro: ${f(P.q)})` : ''),
     conf: domani ? `Oggi sarebbero ${f(altro)}` : `Domani, con ${sez.finestra ? 'vetri basso-emissivi' : 'cappotto 4 cm'}: ${f(altro)} (${Math.round((Math.abs(altro) / Math.abs(q) - 1) * 100)} %)`,
     fonte: `${fc(P.ti)} °C dentro, ${fc(P.te)} °C fuori (ora più ${stato.stagione === 'inverno' ? 'fredda' : 'calda'} dell’anno tipo CTI). Fonti: E02 parete MLP01; E03 vetrocamera e basso-emissivo; cappotto 4 cm + intonaco 1 cm: E02 intervento 3.`

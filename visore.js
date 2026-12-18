@@ -294,6 +294,7 @@ function bersagli() {
   if (tutP.mesh.visible) b.push(tutP.mesh);
   if (scheda.mesh.visible) b.push(scheda.mesh);
   if (st.fase !== 'pronto') return b;
+  if (st.sez && A.FIS) A.FIS.strati3D().forEach(l => b.push(l));   // 18/12: strati e vetro della sezione termica
   const cas = A.cas, nuv = A.nuvF;
   if (st.modo === 'plastico' && A.st.materia === 'modellazione' && cas && cas.radice.visible) b.push(cas.pivot);
   if (st.modo === 'plastico' && A.st.materia === 'geomatica' && nuv) A.parti.geomatica.children.forEach(o => o.userData.tocca && b.push(o));
@@ -339,7 +340,7 @@ function puntaRaggio(g) {
   g.ctrl.updateMatrixWorld();
   const o = new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld);
   const d = new T.Vector3(0, 0, -1).transformDirection(g.ctrl.matrixWorld);
-  ray.set(o, d); ray.far = st.modo === 'vera' ? 200 : 4;
+  ray.set(o, d); ray.far = st.modo === 'vera' || st.sez ? 200 : 4;
   let h = ray.intersectObjects(bersagli().flatMap(maglie), false).find(x => visibileRisalendo(x.object) &&
     !(x.object === menu.mesh && (1 - x.uv.y) * menu.ph > menu.hUsata));
   const pannello = h && (h.object === menu.mesh || h.object === guida.mesh || h.object === tutP.mesh || h.object === scheda.mesh);
@@ -368,6 +369,7 @@ function seleziona(g, giu) {
     st.menuFisso = true; g.presa = { tipo: 'sposta', d: h.distance }; disegnaMenu(); return; }
   if (ob === menu.mesh || ob === guida.mesh || ob === tutP.mesh || ob === scheda.mesh) { premiPannello(ob, h.uv, g); return; }
   if (ob === kpiMesh) { mostraScheda(h); return; }
+  if (st.sez && A.FIS?.toccaSezione(ray)) { vibra(); return; }
   const man = ob.userData.maniglia;                 // sfera al centro: pizzicata e alzata la mano, l'oggetto sale in verticale
   if (man?.su) { g.presa = { tipo: 'alza', o: man, y0: new T.Vector3().setFromMatrixPosition(g.ctrl.matrixWorld).y, a0: man.alza,
     k: 1 / man.radice.getWorldScale(new T.Vector3()).y }; vibra(); return; }
@@ -725,24 +727,48 @@ function disegnaFisica(P, y) {                  // menu essenziale (17/12): oggi
     bottone(P, 'ft-est', 'Estate', 226, y, 188, 50, { on: s.stagione === 'estate' });
     bottone(P, 'ft-esp', F.sezione.esploso ? 'Ricomponi' : 'Esplodi', 428, y, 188, 50, { on: F.sezione.esploso });
     y += 64;
-    bottone(P, 'ft-str', 'Esci dalla parete', 24, y, 592, 50);
-    y += 68;
-    const t = F.testoSezione();
-    testo(P, t.num, 28, y + 30, 36, '#fbbf77', 700); y += 44;
-    y = testoA(P, t.cosa, 28, y + 4, 584, 18, '#f2f5f8') + 4;
-    y = testoA(P, t.conf, 28, y, 584, 16, '#9fd6ea') + 8;
+    bottone(P, 'ft-str', 'Esci dalla sezione', 24, y, 288, 50);
+    bottone(P, 'ft-strat', 'Stratigrafia', 328, y, 288, 50, { on: !!st.strat });
+    y += 66;
+    const t = F.testoSezione(), inv = s.stagione === 'inverno';   // 18/12: temperature interna ed esterna e salto ΔT
+    testo(P, 'θi', 28, y + 16, 15, '#cfd6dd'); testo(P, t.ti, 50, y + 16, 22, inv ? '#fbbf77' : '#93c5fd', 700);
+    testo(P, 'ΔT', 228, y + 16, 15, '#cfd6dd'); testo(P, t.dt, 254, y + 16, 22, '#ffffff', 700);
+    testo(P, 'θe', 420, y + 16, 15, '#cfd6dd'); testo(P, t.te, 444, y + 16, 22, inv ? '#93c5fd' : '#fbbf77', 700);
+    y += 38;
+    testo(P, t.num, 28, y + 24, 34, '#fbbf77', 700); testo(P, t.formula, 250, y + 26, 16, '#cfd6dd'); y += 46;
+    y = testoA(P, t.cosa, 28, y + 2, 584, 17, '#f2f5f8') + 2;
+    y = testoA(P, t.conf, 28, y, 584, 16, '#9fd6ea') + 4;
+    y = testoA(P, 'Punta uno strato o il vetro e premi: compaiono i suoi dati (s, λ, R, temperature).', 28, y, 584, 16, '#cfd6dd') + 4;
     return testoA(P, t.fonte, 28, y, 584, 13, '#8593a0') + 14;
   }
   bottone(P, 'ft-inv', 'Inverno', 24, y, 188, 50, { on: s.stagione === 'inverno' });
   bottone(P, 'ft-est', 'Estate', 226, y, 188, 50, { on: s.stagione === 'estate' });
   bottone(P, 'solleva', su ? 'Rimetti' : 'Solleva', 428, y, 188, 50, { on: su });
   y += 64;
-  bottone(P, 'ft-str', 'Entra nella parete', 24, y, 392, 50, { on: true });
+  bottone(P, 'ft-str', 'Sezione termica', 24, y, 392, 50, { on: true });
   bottone(P, 'isola', st.isola ? 'Mostra tutto' : 'Isola', 428, y, 188, 50, { on: !!st.isola });
   y += 66;
   y = testoA(P, F.riassunto(), 28, y, 584, 15, '#f2f5f8') + 8;
   if (s.ultimo) y = testoA(P, s.ultimo, 28, y, 584, 15, '#cfd6dd') + 8;
   return testoA(P, 'Solo la facciata dell’area 2, ora più fredda (inverno) o più calda (estate) dell’anno tipo CTI. Domani: vetri basso-emissivi e cappotto 4 cm (intervento 3 della E02). Fonte: relazione E01–E03.', 28, y, 584, 13, '#8593a0') + 14;
+}
+// 18/12 (richiesta dell'utente): stratigrafia semplificata disegnata, in un pannello davanti agli occhi (scritte grandi)
+let strP = null, strT = 0;
+function mostraStratigrafia(on) {
+  if (!strP) { strP = creaPannello(760, 600, 1.35); strP.mesh.visible = false; scene.add(strP.mesh); }
+  st.strat = on; strP.mesh.visible = on; strP.posata = false; strT = 1;
+}
+function passoStratigrafia(dt) {
+  if (!strP?.mesh.visible) return;
+  if (!st.sez || A.st.materia !== 'fisica') { mostraStratigrafia(false); return; }
+  segui(strP, 1.4, .05, dt);
+  strT += dt; if (strT < 1 / 15) return;           // 15 disegni al secondo bastano
+  const x = strP.ctx; x.setTransform(2, 0, 0, 2, 0, 0); x.clearRect(0, 0, strP.pw, strP.ph);
+  x.fillStyle = 'rgba(14,18,24,.94)'; rett(x, 0, 0, strP.pw, strP.ph, 34); x.fill();   // fondo quasi opaco: si legge meglio
+  fondo(strP, 30, strP.ph - 1);
+  const k = 1.35; x.save(); x.translate(26, 20); x.scale(k, k);                          // tutto più grande (scritte leggibili nel visore)
+  A.FIS.disegnaStrati(x, (strP.pw - 80) / k, (strP.ph - 34) / k, strT, true, true, true); x.restore();
+  strT = 0; strP.tex.needsUpdate = true;
 }
 // sezione della parete a grandezza vera (17/12): il plastico si ingrandisce verso la facciata dell'area 2, dissolvenza,
 // e si è in piedi davanti al taglio della parete (fisica.js, sezione3D), con l'aula a sinistra e l'esterno a destra
@@ -837,6 +863,7 @@ function premiPannello(mesh, uv, g, poke = false) {
     else if (k === 'ir') { s.ir = !s.ir; F.cambia(); }
     else if (k === 'oggi' || k === 'int') { const n = k === 'int' && !F.interventi(); F.interventi(k === 'int'); if (n && st.sez && F.sezione.esploso) F.presenta('nuovi', .8); }
     else if (k === 'str') entraSezione(!st.sez);
+    else if (k === 'strat') mostraStratigrafia(!st.strat);
     else if (k === 'muro' || k === 'fin') { const n = k === 'fin' && !F.sez.finestra; F.sez.finestra = k === 'fin'; if (n && F.sezione.esploso) F.presenta('finestra', .2); }
     else if (k === 'esp') { F.sezione.esploso = !F.sezione.esploso; if (F.sezione.esploso && st.sez) F.presenta('tutto', .9); }
     else if (k === 'flu') { s.flussi = !s.flussi; F.cambia(); }
@@ -1302,7 +1329,7 @@ function fotogramma(t, frame) {
       if (guida.mesh.visible) segui(guida, .75, .12, dt);
       if (tutP.mesh.visible) segui(tutP, 1.05, .04, dt);
       if (tAvviso > 0) { tAvviso -= dt; avvisoP.mesh.material.opacity = Math.min(1, tAvviso / .4); if (tAvviso <= 0) avvisoP.mesh.visible = false; }
-      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); passoTuffo(dt); passoTutorial(dt);
+      passoIngressi(); passoMenu(dt); passoDissolvenza(dt); passoCarta(dt); passoTuffo(dt); passoTutorial(dt); passoStratigrafia(dt);
       if (st.sez) { if (A.st.materia !== 'fisica') entraSezione(false); else A.FIS.passoSezione(dt); } if (frame) regolaFoveazione(dt);
       if (A.nuvF && !A.nuvF._visore) { A.nuvF._visore = true; A.nuvF.alza = 120; A.nuvF.scala = 1.6; alleggerisciNuvole(); }
       if (A.cas && !A.cas._visore) { A.cas._visore = true; A.cas.alza = 120; A.cas.scala = 1.6; }

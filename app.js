@@ -768,7 +768,7 @@ function chipFisica() {
   // menu essenziale (scelta dell'utente, 16/12): facciata isolata, stratigrafia, stagione, interventi sì/no
   S_.ir = false;
   nuovo('f-isola', () => { const o = F.oggetto.v; if (!o.su) solleva(o); setTimeout(() => apriIsola(o), o.k > .9 ? 0 : 700); }, () => 'Isola la facciata');
-  nuovo('f-strati', () => apriStrati(), () => 'Entra nella parete');
+  nuovo('f-strati', () => apriStrati(), () => 'Sezione termica');
   nuovo('f-stag', () => { F.vaiStagione(S_.stagione === 'inverno' ? 'estate' : 'inverno'); }, () => S_.stagione === 'inverno' ? 'Inverno' : 'Estate');
   nuovo('f-int', () => { F.interventi(!F.interventi()); }, () => F.interventi() ? 'Come sarebbe domani' : 'Com’è oggi');
 }
@@ -1658,7 +1658,7 @@ function apriIsola(o) {
   fuocoDi(o, _f);
   const pagina = document.createElement('div'); pagina.id = 'isola';
   pagina.innerHTML = `<div class="barra"><button class="torna">‹ Torna al plastico</button><span>${o === cas ? 'Caserma · modello LOD 3' : fisO(o) ? 'Facciata dell’area 2 · dispersioni di calore' : 'Facciata dell’area 2 · nuvola di punti'}</span></div>
-    ${fisO(o) ? `<div class="esp fis"><button data-f="stag" type="button"></button><button data-f="int" type="button"></button><button data-f="strati" type="button">Entra nella parete</button></div><p class="riass"></p>`
+    ${fisO(o) ? `<div class="esp fis"><button data-f="stag" type="button"></button><button data-f="int" type="button"></button><button data-f="strati" type="button">Sezione termica</button></div><p class="riass"></p>`
       : o === cas
       ? '<div class="esp"><button class="rid" type="button">Esploso ◂</button><input data-r="esp" type="range" min="0" max="1" step="0.01" aria-label="Esploso"></div>'
       : '<div class="esp"><button class="rid" type="button">Punti ◂</button><input data-r="punti" type="range" min="0.08" max="0.6" step="0.01" value="0.22" aria-label="Dimensione dei punti"><button class="muro on" type="button">Muro</button></div>'}
@@ -1756,13 +1756,16 @@ const sz = { t: 0, fase: null, r: null, sc: null, cam: null, ctl: null, el: null
 function apriStrati() {
   if (!FIS?.stato.pronta || strPag) return;
   const p = document.createElement('div'); p.id = 'strati';
-  p.innerHTML = `<div class="barra"><button class="torna" type="button">‹ Esci dalla parete</button><span>Sezione della parete · facciata dell’area 2</span></div>
-    <div class="scheda"><b class="num"></b><span class="cosa"></span><span class="conf"></span></div>
+  p.innerHTML = `<div class="barra"><button class="torna" type="button">‹ Esci dalla sezione</button><span>Parete MLP01 · facciata dell’area 2 · tocca uno strato per i suoi dati</span></div>
+    <div class="scheda"><div class="temp"><span class="ti"><i>θi</i><b></b></span><span class="dt"><i>ΔT</i><b></b></span><span class="te"><i>θe</i><b></b></span></div>
+      <b class="num"></b><span class="cosa"></span><span class="form"></span><span class="conf"></span></div>
+    <div class="disegno" hidden><button class="chiudi" type="button" aria-label="Chiudi">✕</button><canvas></canvas></div>
     <div class="comandi">
       <div class="seg"><button data-s="oggi" type="button">Com’è oggi</button><button data-s="domani" type="button">Come sarebbe domani</button></div>
       <div class="seg"><button data-s="muro" type="button">Muro pieno</button><button data-s="fin" type="button">Con finestra</button></div>
       <div class="seg"><button data-s="inv" type="button">Inverno</button><button data-s="est" type="button">Estate</button></div>
       <button data-s="esp" type="button" class="solo">Esplodi gli strati</button>
+      <button data-s="strat" type="button" class="solo">Stratigrafia</button>
     </div><p class="fonte"></p>`;
   document.body.append(p); strPag = p; sz.el = p;
   const r = new THREE.WebGLRenderer({ antialias: true });
@@ -1791,14 +1794,28 @@ function apriStrati() {
     q('inv', FIS.stato.stagione === 'inverno'); q('est', FIS.stato.stagione === 'estate'); q('esp', FIS.sezione.esploso);
     p.querySelector('[data-s=esp]').textContent = FIS.sezione.esploso ? 'Ricomponi gli strati' : 'Esplodi gli strati';
     p.querySelector('.num').textContent = s.num; p.querySelector('.cosa').textContent = s.cosa; p.querySelector('.conf').textContent = s.conf;
+    p.querySelector('.ti b').textContent = s.ti; p.querySelector('.te b').textContent = s.te; p.querySelector('.dt b').textContent = s.dt; p.querySelector('.form').textContent = s.formula;
+    const caldoI = FIS.stato.stagione === 'inverno'; p.querySelector('.ti b').style.color = caldoI ? '#fbbf77' : '#93c5fd'; p.querySelector('.te b').style.color = caldoI ? '#93c5fd' : '#fbbf77';
+    q('strat', !p.querySelector('.disegno').hidden);
     p.querySelector('.fonte').textContent = s.fonte; aggiornaFisica();
   };
   const az = { oggi: () => FIS.interventi(false), domani: () => FIS.interventi(true), muro: () => FIS.sez.finestra = false, fin: () => FIS.sez.finestra = true,
-    inv: () => FIS.vaiStagione('inverno'), est: () => FIS.vaiStagione('estate'), esp: () => { FIS.sezione.esploso = !FIS.sezione.esploso; if (FIS.sezione.esploso) FIS.presenta('tutto', .9); } };
+    inv: () => FIS.vaiStagione('inverno'), est: () => FIS.vaiStagione('estate'), strat: () => { const t = p.querySelector('.disegno'); t.hidden = !t.hidden; }, esp: () => { FIS.sezione.esploso = !FIS.sezione.esploso; if (FIS.sezione.esploso) FIS.presenta('tutto', .9); } };
   const prima = { domani: () => !FIS.interventi(), fin: () => !FIS.sez.finestra };
   p.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { const k = b.dataset.s, nuovo = prima[k]?.(); az[k](); agg();
     if (nuovo && FIS.sezione.esploso) FIS.presenta(k === 'domani' ? 'nuovi' : 'finestra', k === 'domani' ? .8 : .2); });
   p.querySelector('.torna').onclick = chiudiStrati;
+  p.querySelector('.disegno .chiudi').onclick = () => { p.querySelector('.disegno').hidden = true; agg(); };
+  sz.agg = agg;
+  // 18/12: un tocco (non un trascinamento) su uno strato o sul vetro mostra i suoi dati tecnici per qualche secondo
+  const ray = new THREE.Raycaster(); let giu = null;
+  r.domElement.addEventListener('pointerdown', e => { giu = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+  r.domElement.addEventListener('pointerup', e => {
+    if (!giu || sz.fase !== 'dentro' || Math.hypot(e.clientX - giu.x, e.clientY - giu.y) > 8 || performance.now() - giu.t > 450) return; giu = null;
+    const b = r.domElement.getBoundingClientRect();
+    ray.setFromCamera(new THREE.Vector2((e.clientX - b.left) / b.width * 2 - 1, -(e.clientY - b.top) / b.height * 2 + 1), cam);
+    FIS.toccaSezione(ray);
+  });
   agg();
   // entrata: la vista del plastico (o della facciata isolata) si tuffa nella facciata dell'area 2
   sz.fase = 'entra'; sz.t = 0; sz.salva = null; sz.isolaCam = null; sz.espPrima = FIS.sezione.esploso; sz.distVoluta = 0;
@@ -1855,6 +1872,12 @@ function passoStratiPag() {
     if (sz.t >= 1.1) { fineStrati(); return; }
   }
   FIS.passoSezione(dt);
+  const dis = el.querySelector('.disegno');      // 18/12: stratigrafia semplificata disegnata (riquadro sopra la sezione)
+  if (dis && !dis.hidden) {
+    const cv = dis.querySelector('canvas'), b = cv.getBoundingClientRect(), k = Math.min(devicePixelRatio, 2);
+    if (cv.width !== Math.round(b.width * k) || cv.height !== Math.round(b.height * k)) { cv.width = Math.round(b.width * k); cv.height = Math.round(b.height * k); }
+    const c2 = cv.getContext('2d'); c2.setTransform(k, 0, 0, k, 0, 0); FIS.disegnaStrati(c2, b.width, b.height, dt, false, true);
+  }
   if (sz.fase === 'dentro') {                    // con l'esploso la parete si allarga: la vista la segue per tenerla al centro
     const d = (-.1 + Math.max(0, FIS.spessoreVisto() - .44) / 2 - ctl.target.x) * (1 - Math.exp(-dt * 3));
     ctl.target.x += d; cam.position.x += d;

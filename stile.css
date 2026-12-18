@@ -582,6 +582,8 @@ html[data-orient=verticale] #tempo .sel { padding: 0 12px 0 36px; font-size: 13p
 #strati .barra { position: absolute; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 12px); display: flex; gap: 12px; align-items: center; pointer-events: none; }
 #strati .barra > * { pointer-events: auto; }
 #strati .barra span { font-size: 14px; color: #f2f5f8; text-shadow: 0 1px 4px rgba(0,0,0,.6); }
+#strati .torna { white-space: nowrap; flex: none; }
+@media (max-width: 560px) { #strati .barra span { font-size: 11.5px; line-height: 1.3; min-width: 0; } }
 #strati .torna { padding: 9px 15px; border-radius: 999px; border: 1px solid var(--ciano); background: var(--vetro); font-weight: 600; color: var(--testo); }
 #strati .scheda { position: absolute; left: 12px; top: calc(env(safe-area-inset-top, 0px) + 62px); max-width: min(340px, calc(100vw - 24px)); padding: 10px 14px;
   border-radius: 18px; background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.05) 45%, rgba(255,255,255,.1)), rgba(18,22,30,.55);
@@ -597,5 +599,19 @@ html[data-orient=verticale] #tempo .sel { padding: 0 12px 0 36px; font-size: 13p
   box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 6px 18px rgba(0,0,0,.25); backdrop-filter: blur(16px) saturate(1.6); -webkit-backdrop-filter: blur(16px) saturate(1.6); }
 #strati .comandi button { padding: 9px 14px; border: 0; background: transparent; color: var(--testo); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; }
 #strati .comandi button.on { background: linear-gradient(180deg, rgba(255,190,140,.45), rgba(249,115,22,.3)); color: #fff; }
+#strati .scheda .temp { display: flex; gap: 6px; margin-bottom: 6px; }
+#strati .scheda .temp span { display: flex; flex-direction: column; padding: 4px 10px; border-radius: 12px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); }
+#strati .scheda .temp i { font-style: normal; font-size: 11px; color: #cfd6dd; }
+#strati .scheda .temp b { font-size: 16px; font-weight: 700; color: #fff; font-variant-numeric: tabular-nums; }
+#strati .scheda .form { font-size: 12.5px; color: #cfd6dd; font-variant-numeric: tabular-nums; }
+#strati .disegno { position: absolute; left: 50%; bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); width: min(820px, calc(100vw - 24px)); height: min(470px, calc(100% - 390px)); transform: translateX(-50%);
+  padding: 16px 18px 12px; border-radius: 20px; box-sizing: border-box;
+  background: linear-gradient(180deg, rgba(255,255,255,.2), rgba(255,255,255,.05) 45%, rgba(255,255,255,.1)), rgba(18,22,30,.8);
+  border: 1px solid rgba(255,255,255,.3); box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 10px 30px rgba(0,0,0,.35); backdrop-filter: blur(18px) saturate(1.6); -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  animation: disEntra .35s ease-out; }
+@keyframes disEntra { from { opacity: 0; transform: translate(-50%, 10px) scale(.97); } }
+#strati .disegno canvas { width: 100%; height: 100%; display: block; }
+#strati .disegno .chiudi { position: absolute; right: 10px; top: 10px; z-index: 1; border: 0; background: rgba(255,255,255,.14); color: #fff; width: 30px; height: 30px; border-radius: 50%; font-size: 14px; }
+@media (orientation: portrait) { #strati .disegno { z-index: 2; top: calc(env(safe-area-inset-top, 0px) + 70px); bottom: calc(env(safe-area-inset-bottom, 0px) + 40px); height: auto; max-height: 720px; margin: auto 0; padding-top: 48px; } }
 #strati .fonte { position: absolute; left: 14px; right: 14px; bottom: calc(env(safe-area-inset-bottom, 0px) + 6px); margin: 0; font-size: 10.5px; color: #c9d1d9;
   text-shadow: 0 1px 3px rgba(0,0,0,.8); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
