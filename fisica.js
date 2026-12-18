@@ -373,6 +373,12 @@ function trama(x, tipo, x0, y0, w, h) {
   x.restore();
 }
 const fc = (v, n = 1) => (Math.round(v * 10 ** n) / 10 ** n).toFixed(n).replace('.', ',');
+function separa(v, x0, x1, gap) {                // etichette in fila: centro voluto v.c, larghezza v.w → v.x senza sovrapposizioni
+  v.forEach((e, i) => { e.x = Math.max(e.c, x0 + e.w / 2, i ? v[i - 1].x + v[i - 1].w / 2 + gap + e.w / 2 : -Infinity); });
+  for (let i = v.length - 1; i >= 0; i--) v[i].x = Math.min(v[i].x, i < v.length - 1 ? v[i + 1].x - v[i + 1].w / 2 - gap - v[i].w / 2 : x1 - v[i].w / 2);
+  v.forEach((e, i) => { e.x = Math.max(e.x, x0 + e.w / 2, i ? v[i - 1].x + v[i - 1].w / 2 + gap + e.w / 2 : -Infinity); });
+  return v;
+}
 function aCapo(x, t, W) {                           // righe che stanno in W con il font attuale
   const out = []; let r = '';
   for (const p of t.split(' ')) { const prova = r ? r + ' ' + p : p; if (x.measureText(prova).width > W && r) { out.push(r); r = p; } else r = prova; }
@@ -392,7 +398,13 @@ export function disegnaStrati(x, W, H, dt, suFondo, nomi = false, largo = false)
   x.fillStyle = '#9aa7b4'; x.font = `400 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
   x.fillText((SV.cap > .5 ? 'con cappotto 4 cm (E02 int. 3)' : 'com’è oggi') + ` · U ${fc(P.U, 3)} W/(m²K) · ${stretto ? 'sezione in scala' : 'sezione orizzontale in scala'}`, 0, 22 + fs + 6);
   // geometria della sezione
-  const righeN = 3, top = 64 + righeN * (fs * 2 + 12), bot = H - (stretto ? 122 : 84), hS = bot - top;
+  let righeN = 3;                                   // righe dei nomi: quante ne servono perché le etichette non si tocchino
+  if (nomi || e > .02) {
+    const lw = L.filter(s => !s.nuovo || SV.cap > .02).map(s => { x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; const a = x.measureText(s.nome).width;
+      x.font = `400 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; return Math.max(a, x.measureText(`λ ${fc(s.l, 3)} W/(mK)`).width) + 12; });
+    righeN = 1; while (righeN < 3 && [...Array(righeN).keys()].some(r => lw.filter((_, i) => i % righeN === r).reduce((t, v) => t + v + 8, 0) > W)) righeN++;
+  }
+  const top = 64 + righeN * (fs * 2 + 12), bot = H - (stretto ? 122 : 84), hS = bot - top;
   const muro = W * (stretto ? .5 : .46), kx = muro / 45, gap = e * (stretto ? 16 : 26);
   const sp = L.map((s, i) => s.s * kx * (s.nuovo ? SV.cap : 1));
   const tot = sp.reduce((a, b) => a + b, 0) + gap * (L.filter((s, i) => sp[i] > .5).length - 1);
@@ -416,30 +428,41 @@ export function disegnaStrati(x, W, H, dt, suFondo, nomi = false, largo = false)
     x.strokeStyle = 'rgba(0,0,0,.35)'; x.strokeRect(cx + .5, top + .5, w - 1, hS - 1); x.globalAlpha = 1;
     cx += w + gap;
   });
-  // quote sotto la sezione (righe alternate per gli strati sottili)
-  x.strokeStyle = '#9aa7b4'; x.fillStyle = '#cfd6dd'; x.font = `500 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; x.textAlign = 'center';
-  let riga = 0;
+  // quote sotto la sezione: una riga, testi spostati di lato quando gli strati sono sottili (18/12: niente sovrapposizioni)
+  x.strokeStyle = '#9aa7b4'; x.font = `500 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; x.textAlign = 'center';
+  const qv = [];
   L.forEach((s, i) => { const [a, w] = xs[i]; if (w <= .5) return;
-    const y = bot + 16 + (w < 30 ? (riga++ % 2) * (fs + 4) : 0);
     x.globalAlpha = s.nuovo ? SV.cap : 1;
-    x.beginPath(); x.moveTo(a, bot + 4); x.lineTo(a, y - 4); x.moveTo(a + w, bot + 4); x.lineTo(a + w, y - 4); x.moveTo(a, y - 8); x.lineTo(a + w, y - 8); x.stroke();
-    x.fillText(fc(s.s, 0) + ' cm', a + w / 2, y + 6); x.globalAlpha = 1; });
-  x.fillStyle = '#9aa7b4'; x.textAlign = 'left';
-  const totT = `totale ${fc(L.reduce((t, s, i) => t + (s.nuovo ? s.s * SV.cap : s.s), 0), 0)} cm`;
-  if (xe + 12 + x.measureText(totT).width < W - 2) x.fillText(totT, xe + 12, bot + 22);
-  else { x.textAlign = 'right'; x.fillText(totT, W - 2, bot + 16 + 2 * (fs + 4) + 8); }
-  // nomi degli strati (esploso): sopra la sezione, su due righe, con la linea di richiamo
+    x.beginPath(); x.moveTo(a, bot + 4); x.lineTo(a, bot + 14); x.moveTo(a + w, bot + 4); x.lineTo(a + w, bot + 14); x.moveTo(a, bot + 10); x.lineTo(a + w, bot + 10); x.stroke();
+    const t = fc(s.s, 0) + ' cm'; qv.push({ t, c: a + w / 2, w: x.measureText(t).width, al: x.globalAlpha }); x.globalAlpha = 1; });
+  const totT = `totale ${fc(L.reduce((t, s, i) => t + (s.nuovo ? s.s * SV.cap : s.s), 0), 0)} cm`, wT = x.measureText(totT).width;
+  qv.push({ t: totT, c: xe + 14 + wT / 2, w: wT, al: 1, tot: true });
+  const yq = bot + 28;
+  separa(qv, 2, W - 2, 10).forEach((v, i) => {
+    x.globalAlpha = v.al; x.fillStyle = v.tot ? '#9aa7b4' : '#cfd6dd'; x.fillText(v.t, v.x, yq);
+    if (!v.tot && Math.abs(v.x - v.c) > 3) { x.beginPath(); x.moveTo(v.c, bot + 12); x.lineTo(v.x, yq - fs + 1); x.stroke(); }   // richiamo al proprio strato
+  }); x.globalAlpha = 1;
+  // nomi degli strati: sopra la sezione, distribuiti su una o più righe senza sovrapposizioni, su fondo scuro, con il richiamo
   const eN = nomi ? 1 : e;
   if (eN > .02) {
     x.globalAlpha = eN; x.textAlign = 'center';
-    let n = 0;
-    L.forEach((s, i) => { const [a, w] = xs[i]; if (w <= .5) return;
-      const y = top - 10 - (n++ % righeN) * (fs * 2 + 10), cxm = a + w / 2, lam = `λ ${fc(s.l, 3)} W/(mK)`;
-      x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
-      const mw = Math.max(x.measureText(s.nome).width, x.measureText(lam).width) / 2 + 2, tx = Math.min(W - mw, Math.max(mw, cxm));   // il nome resta dentro il disegno
-      x.strokeStyle = 'rgba(207,214,221,.6)'; x.beginPath(); x.moveTo(cxm, y + 4); x.lineTo(cxm, top); x.stroke();
-      x.fillStyle = '#f2f5f8'; x.fillText(s.nome, tx, y - fs - 2);
-      x.fillStyle = '#9aa7b4'; x.font = `400 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; x.fillText(lam, tx, y + 1); });
+    const et = []; x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+    L.forEach((s, i) => { const [a, w] = xs[i]; if (w <= .5) return; const lam = `λ ${fc(s.l, 3)} W/(mK)`;
+      const nm = s.nome; let wn = x.measureText(nm).width; x.font = `400 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`;
+      wn = Math.max(wn, x.measureText(lam).width) + 12; x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`;
+      et.push({ nm, lam, c: a + w / 2, w: wn }); });
+    // quante righe servono: si prova con 1, 2, 3 righe (etichette alternate) finché ciascuna riga sta nella larghezza
+    const nr = righeN;
+    const hR = fs * 2 + 12;
+    for (let r = nr - 1; r >= 0; r--) {               // prima le righe alte: i loro richiami passano dietro le etichette basse
+      const riga = separa(et.filter((_, i) => i % nr === r), 0, W, 8), yb = top - 8 - r * hR;
+      for (const v of riga) {
+        x.strokeStyle = 'rgba(207,214,221,.55)'; x.lineWidth = 1; x.beginPath(); x.moveTo(v.x, yb); x.lineTo(v.x, yb + 4); x.lineTo(v.c, top - 2); x.stroke();
+        x.fillStyle = 'rgba(16,20,27,.82)'; x.beginPath(); x.roundRect ? x.roundRect(v.x - v.w / 2, yb - fs * 2 - 4, v.w, fs * 2 + 6, 6) : x.rect(v.x - v.w / 2, yb - fs * 2 - 4, v.w, fs * 2 + 6); x.fill();
+        x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = '#f2f5f8'; x.fillText(v.nm, v.x, yb - fs - 3);
+        x.font = `400 ${fs - 1}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = '#9aa7b4'; x.fillText(v.lam, v.x, yb - 1);
+      }
+    }
     x.globalAlpha = 1;
   }
   // profilo di temperatura: aria interna → superficie interna → strati → superficie esterna → aria esterna
@@ -452,13 +475,6 @@ export function disegnaStrati(x, W, H, dt, suFondo, nomi = false, largo = false)
   x.save(); x.shadowColor = 'rgba(255,255,255,.6)'; x.shadowBlur = 8; x.strokeStyle = '#ffffff'; x.lineWidth = 2.5; x.beginPath();
   pts2.forEach(([a, t], i) => i ? x.lineTo(a, Y(t)) : x.moveTo(a, Y(t))); x.stroke(); x.restore();
   x.fillStyle = '#fff'; pts2.slice(1, -1).forEach(([a, t]) => { x.beginPath(); x.arc(a, Y(t), 3, 0, 7); x.fill(); });
-  x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = '#fff';
-  const si = pts2[1], se = pts2[pts2.length - 2];
-  const tSi = `θsi ${fc(si[1])} °C`, tSe = `θse ${fc(se[1])} °C`;
-  if (si[0] - 6 - x.measureText(tSi).width > 2) { x.textAlign = 'right'; x.fillText(tSi, si[0] - 6, Y(si[1]) - 8); }
-  else { x.textAlign = 'left'; x.fillText(tSi, 2, Y(si[1]) - 12 - fs); }
-  if (se[0] + 6 + x.measureText(tSe).width < W - 2) { x.textAlign = 'left'; x.fillText(tSe, se[0] + 6, Y(se[1]) - 8); }
-  else { x.textAlign = 'right'; x.fillText(tSe, W - 2, Y(se[1]) - 12 - fs); }
   // flusso di calore: particelle che attraversano la parete, più fitte con più watt, colorate con la temperatura
   const verso = inverno ? 1 : -1, qa = Math.abs(P.q), nObb = Math.min(90, Math.round(qa * 1.6)), vel = 40 + qa * 2.2;
   SV.acc += dt * nObb / ((xe + aria - (x0 - aria)) / vel);
@@ -471,6 +487,19 @@ export function disegnaStrati(x, W, H, dt, suFondo, nomi = false, largo = false)
     x.beginPath(); x.moveTo(p.x + verso * 7, p.y); x.lineTo(p.x - verso * 3, p.y - 4); x.lineTo(p.x - verso * 3, p.y + 4); x.closePath(); x.fill();
   }
   x.globalAlpha = 1;
+  x.font = `600 ${fs}px "IBM Plex Sans", system-ui, sans-serif`; x.fillStyle = '#fff';
+  const si = pts2[1], se = pts2[pts2.length - 2];
+  const tSi = `θsi ${fc(si[1])} °C`, tSe = `θse ${fc(se[1])} °C`;
+  const pill = (t, xx, yy, al) => {                  // testo su fondo scuro: resta leggibile sopra frecce e linee
+    const w = x.measureText(t).width, x0 = al === 'right' ? xx - w : xx;
+    x.fillStyle = 'rgba(16,20,27,.78)'; x.beginPath(); x.roundRect ? x.roundRect(x0 - 5, yy - fs - 1, w + 10, fs + 7, 5) : x.rect(x0 - 5, yy - fs - 1, w + 10, fs + 7); x.fill();
+    x.fillStyle = '#fff'; x.textAlign = al; x.fillText(t, xx, yy);
+  };
+  const yIntesta = top + 18 + 2 * fs + 10;           // sotto «INTERNO / θi» e «ESTERNO / θe»
+  if (si[0] - 10 - x.measureText(tSi).width > 2) pill(tSi, si[0] - 10, Math.max(yIntesta, Y(si[1]) - 10), 'right');
+  else pill(tSi, 6, Math.max(yIntesta, Y(si[1]) - 14 - fs), 'left');
+  if (se[0] + 10 + x.measureText(tSe).width < W - 2) pill(tSe, se[0] + 10, Math.min(bot - 6, Y(se[1]) + fs + 8), 'left');
+  else pill(tSe, W - 6, Math.min(bot - 6, Y(se[1]) + fs + 12), 'right');
   // in basso: il conto
   x.textAlign = 'left'; x.fillStyle = '#f2f5f8'; x.font = `600 ${fs + 1}px "IBM Plex Sans", system-ui, sans-serif`;
   const qt = `q = U·(θi − θe) = ${fc(P.U, 3)} × (${fc(P.ti)} − ${P.te < 0 ? '(' + fc(P.te) + ')' : fc(P.te)}) = ${fc(Math.abs(P.q), 0)} W/m² ${inverno ? 'verso l’esterno' : 'verso l’interno'}`;
